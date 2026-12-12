@@ -44,7 +44,9 @@ function ensureCtx(){
   sfxG=ctx.createGain();
   bgmG.connect(masterG);
   sfxG.connect(masterG);
-  masterG.connect(ctx.destination);
+  const compressor=ctx.createDynamicsCompressor();
+  compressor.threshold.value=-13;compressor.ratio.value=4;
+  masterG.connect(compressor);compressor.connect(ctx.destination);
   applyGains();
 
   // Pre-build reusable 2s white noise buffer
@@ -59,7 +61,7 @@ function applyGains(){
   if(!ctx)return;
   var m=cfg.muted?0:cfg.master;
   masterG.gain.setTargetAtTime(m,ctx.currentTime,0.03);
-  bgmG.gain.setTargetAtTime(cfg.bgm,ctx.currentTime,0.05);
+  bgmG.gain.setTargetAtTime(cfg.bgm*(ducked?.36:1),ctx.currentTime,0.05);
   sfxG.gain.setTargetAtTime(cfg.sfx,ctx.currentTime,0.03);
   if(voAudio)voAudio.volume=Math.max(0,Math.min(1,(cfg.muted?0:cfg.master)*cfg.vo));
 }
@@ -104,13 +106,13 @@ function playBrassChord(freqs,dur,vol,dest,delay){
   f.frequency.exponentialRampToValueAtTime(520,t+dur);
   var g=c.createGain();
   g.gain.setValueAtTime(0.0001,t);
-  g.gain.linearRampToValueAtTime(vol,t+Math.min(0.18,dur*0.25));
-  g.gain.setValueAtTime(vol*0.82,t+dur*0.7);
+  g.gain.linearRampToValueAtTime(vol*.55,t+Math.min(0.18,dur*0.25));
+  g.gain.setValueAtTime(vol*.35,t+dur*.7);
   g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
   f.connect(g);g.connect(dest||bgmG);
   freqs.forEach(function(fr,idx){
     var o=c.createOscillator();
-    o.type=idx===0?'triangle':'sawtooth';
+    o.type=idx===0?'sine':'triangle';
     o.frequency.setValueAtTime(fr,t);
     o.detune.value=(idx%2===0?-5:5);
     o.connect(f);
@@ -119,91 +121,105 @@ function playBrassChord(freqs,dur,vol,dest,delay){
 }
 
 // ---------- Dynamic WW2 BGM Sequencer ----------
-var MENU_CHORDS=[
-  [146.83,220.00,261.63,349.23], // Dm7
-  [116.54,174.61,233.08,293.66], // Bb
-  [130.81,196.00,261.63,329.63], // C
-  [110.00,164.81,220.00,277.18]  // A
+// Two original eight-bar themes. Each row holds a bass, three inner voices
+// and a melody in eighth notes. Zero leaves space for the previous note.
+const dusk=[
+ [38,50,57,65, 69,0,0,67,65,0,64,0],
+ [34,53,58,62, 62,0,0,0,0,65,69,0],
+ [41,53,57,60, 72,0,0,69,0,0,67,65],
+ [36,52,55,62, 67,0,0,0,64,0,0,0],
+ [31,50,58,65, 65,0,0,67,70,0,69,0],
+ [34,53,58,62, 65,0,62,0,0,0,60,0],
+ [33,52,57,61, 64,0,0,0,67,0,61,0],
+ [38,50,57,65, 62,0,0,0,0,0,0,0]
 ];
-var BATTLE_BASS=[73.42,73.42,87.31,82.41, 73.42,73.42,98.00,82.41, 65.41,65.41,73.42,87.31, 82.41,82.41,110.00,82.41];
-var BATTLE_CHORDS=[
-  [146.83,220.00,293.66,349.23], // Dm
-  [116.54,174.61,233.08,293.66], // Bb
-  [130.81,196.00,261.63,311.13], // Cm
-  [110.00,164.81,220.00,277.18]  // A
+const march=[
+ [38,50,57,62, 62,0,0,0,69,0,0,0],
+ [38,50,57,65, 68,0,69,0,65,0,0,0],
+ [34,53,58,62, 62,0,0,0,0,0,65,0],
+ [36,48,55,64, 67,0,0,64,60,0,0,0],
+ [38,50,57,65, 57,0,62,0,65,0,69,0],
+ [31,50,55,58, 70,0,0,69,67,0,0,0],
+ [34,50,53,58, 65,0,0,0,62,0,0,0],
+ [33,49,52,57, 64,0,0,65,64,0,61,0]
 ];
-// Military snare pattern (16 steps per bar)
-var SNARE_PAT=[1,0,0,0.4, 1,0,0.5,0, 1,0,0,0.4, 1,0.5,0.7,0.5];
-
-function tickBgm(){
-  if(!ctx||cfg.muted||cfg.bgm<=0.01)return;
-  var step=bgmStep++;
-  if(bgmMode==='menu'){
-    if(step%8===0){
-      var ch=MENU_CHORDS[Math.floor(step/8)%MENU_CHORDS.length];
-      playBrassChord(ch,3.1,0.13,bgmG,0);
-    }
-    if(step%4===0){
-      playTone(73.42,0.75,'triangle',0.12,bgmG,0,65);
-    }
-    // Subtle war-room Morse telegraph shimmer
-    if(step%16===3||step%16===11){
-      playTone(980,0.055,'sine',0.025,bgmG,0);
-      playTone(980,0.055,'sine',0.025,bgmG,0.09);
-      playTone(980,0.13,'sine',0.025,bgmG,0.18);
-    }
-  }else if(bgmMode==='battle'){
-    var s16=step%16;
-    // Military snare march
-    var sn=SNARE_PAT[s16];
-    if(sn>0){
-      playNoise(0.065,'bandpass',1900,1.2,0.08*sn*(0.8+tension*0.4),bgmG,0,900);
-      playTone(185,0.04,'triangle',0.04*sn,bgmG,0,110);
-    }
-    // Deep timpani on strong beats
-    if(s16===0||s16===8||(tension>0.5&&s16===12)){
-      var bass=BATTLE_BASS[Math.floor(step/4)%BATTLE_BASS.length];
-      playTone(bass*1.5,0.34,'triangle',0.19,bgmG,0,bass);
-    }
-    // Strings / brass ostinato
-    if(s16%2===0){
-      var note=BATTLE_BASS[Math.floor(step/2)%BATTLE_BASS.length]*2;
-      playTone(note,0.18,'sawtooth',0.032+tension*0.02,bgmG,0);
-    }
-    // Cinematic brass chord every bar
-    if(s16===0){
-      var bch=BATTLE_CHORDS[Math.floor(step/16)%BATTLE_CHORDS.length];
-      playBrassChord(bch,2.2,0.11+tension*0.05,bgmG,0);
-    }
-    // Tension dramatic brass motif
-    if(tension>0.45&&(s16===6||s16===14)){
-      playTone(440,0.22,'sawtooth',0.045,bgmG,0,415.3);
-    }
+let bus,nextBeat,ducked=false;
+function duck(value){
+  ducked=value;
+  if(ctx)bgmG.gain.setTargetAtTime(cfg.bgm*(value?.36:1),ctx.currentTime,value?.055:.35);
+}
+function note(n,t,length,level,attack,pan,soft){
+  const g=ctx.createGain(),stereo=ctx.createStereoPanner();
+  stereo.pan.value=pan;
+  g.connect(stereo);stereo.connect(bus);
+  g.gain.setValueAtTime(.00001,t);
+  g.gain.linearRampToValueAtTime(level,t+attack);
+  g.gain.exponentialRampToValueAtTime(level*.42,t+length*.72);
+  g.gain.exponentialRampToValueAtTime(.00001,t+length);
+  for(const cents of [-4,4]){
+    const o=ctx.createOscillator();
+    o.type=soft?'sine':'triangle';
+    o.frequency.value=440*Math.pow(2,(n-69)/12);
+    o.detune.value=cents;
+    o.connect(g);o.start(t);o.stop(t+length+.01);
   }
 }
-
+function tickBgm(){
+  const battle=bgmMode==='battle',beat=30/(battle?88+14*tension:66);
+  const now=ctx.currentTime;
+  if(nextBeat<now)nextBeat=now+.01;
+  while(nextBeat<now+.15){
+    const t=nextBeat,k=bgmStep%8,bar=Math.floor(bgmStep/8);
+    const row=(battle?march:dusk)[bar%8];
+    if(!k){
+      note(row[0],t,beat*10,.094,.12,0,false);
+      for(let i=1;i<=3;i++)note(row[i],t+i*.014,beat*11,.035,beat*1.6,(i-2)*.48,false);
+      playNoise(1.25,'lowpass',260,.6,.11,bus,t-now,110);
+    }
+    const lead=row[k+4];
+    if(lead){
+      note(lead,t,beat*5,.057,battle?.09:.028,.12,true);
+      note(lead+12,t,beat*2,.012,.014,-.25,true);
+      if(bar%16>=8)note(lead-12,t+.045,beat*4,.023,.21,-.32,false);
+    }
+    if(battle){
+      if(k%2===0||tension>.5)note(row[[1,2,1,3,1,2,3,2][k]],t,.38,.042,.035,-.22,false);
+      if(k===0||k===4||(k===3&&tension>.3)){
+        playTone(110,.55,'sine',.27,bus,t-now,43);
+        playNoise(.25,'lowpass',620,.8,.14,bus,t-now,130);
+      }
+      if(k===2||k===6||tension>.6&&k===7)playNoise(.17,'bandpass',1200,.65,.046+tension*.05,bus,t-now,540);
+    }else if(bar%16>=8&&k%2)note(row[1+(k%3)]+12,t,1.5,.017,.024,.36,true);
+    nextBeat+=beat;bgmStep++;
+  }
+}
 function startBgm(mode){
-  if(bgmMode===mode&&bgmTimer)return;
+  if(!ensureCtx()||bgmMode===mode)return;
   stopBgm();
-  bgmMode=mode;bgmStep=0;
-  ensureCtx();
-  var interval=mode==='menu'?420:145;
-  tickBgm();
-  bgmTimer=setInterval(tickBgm,interval);
+  bgmMode=mode;bgmStep=0;tension=0;
+  bus=ctx.createGain();bus.connect(bgmG);
+  bus.gain.value=.001;bus.gain.setTargetAtTime(1,ctx.currentTime,.24);
+  nextBeat=ctx.currentTime+.03;
+  tickBgm();bgmTimer=setInterval(tickBgm,55);
 }
 function stopBgm(){
-  if(bgmTimer){clearInterval(bgmTimer);bgmTimer=null;}
-  bgmMode=null;
+  clearInterval(bgmTimer);bgmMode=null;
+  if(bus){
+    const old=bus;bus=null;
+    old.gain.setTargetAtTime(.0001,ctx.currentTime,.18);
+    setTimeout(()=>old.disconnect(),1600);
+  }
 }
 function setTension(v){tension=Math.max(0,Math.min(1,v||0));}
 
 // ---------- Tactile WW2 SFX ----------
 function sfxHover(){playNoise(0.03,'highpass',2600,0.8,0.05,sfxG,0);}
 function sfxSelect(){
-  playTone(540,0.045,'triangle',0.14,sfxG,0,660);
+  playTone(164,.16,'sine',.16,sfxG,0,84);
+  playNoise(.07,'bandpass',760,2,.12,sfxG,.04,340);
   playNoise(0.03,'bandpass',1800,1.5,0.08,sfxG,0);
 }
-function sfxCardDraw(){playNoise(0.09,'bandpass',1500,0.9,0.11,sfxG,0,2800);}
+function sfxCardDraw(){playNoise(.14,'bandpass',1000,.8,.15,sfxG,0,3500);playNoise(.08,'lowpass',650,1,.15,sfxG,.09,180);}
 function sfxError(){playTone(170,0.12,'sawtooth',0.14,sfxG,0,115);}
 
 function sfxDeploy(unitType){
@@ -345,8 +361,10 @@ function playVoKey(key,priority){
     a.volume=Math.max(0,Math.min(1,cfg.master*cfg.vo));
     radioSquelch();
     voAudio=a;
+    a.onended=a.onerror=a.onpause=function(){if(voAudio===a&&a.paused)duck(false);};
+    a.onplaying=function(){if(voAudio===a)duck(true);};
     var p=a.play();
-    if(p&&p.catch)p.catch(function(){});
+    if(p&&p.catch)p.catch(function(){if(voAudio===a)duck(false);});
   }catch(e){}
 }
 

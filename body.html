@@ -1,25 +1,18 @@
 <div id="menu">
-  <div class="menu-bg-grid"></div>
-  <div class="menu-card">
-    <div class="menu-header">
-      <div class="menu-badge">1939 — 1945 · TACTICAL COMMAND</div>
-      <div class="title serif">KARDS</div>
-      <div class="sub">二战战术卡牌 · 指挥官重制版</div>
-    </div>
-
-    <div class="mode-tabs">
-      <button class="mtab active" id="tabSingle">🎖️ 单人战役 (vs AI)</button>
-      <button class="mtab" id="tabLan">🌐 局域网联机 (PvP)</button>
-    </div>
-
-    <div class="menu-sec-label">选择你的指挥阵营</div>
-    <div class="factions" id="factionBtns"></div>
-
+ <div id="scenery" aria-hidden="true"></div>
+ <div class="command">
+  <header>
+   <div class="wordmark"><svg viewBox="0 0 80 42" width="70" fill="currentColor"><path d="M0 6h25l6 7H7zm9 10h18l4 6H15zm9 9h10l5 6h-9zM80 6H55l-6 7h24zm-9 10H53l-4 6h16zm-9 9H52l-5 6h9zM40 3l4 12h12l-10 7 4 12-10-7-10 7 4-12-10-7h12z"/></svg>KARDS</div>
+   <nav><button class="mtab active" id="tabSingle">单人战役</button><button class="mtab" id="tabLan">联机对战</button><button id="btnGallery">卡牌图鉴</button><button id="btnRules">作战手册</button></nav>
+   <div class="tools"><button id="btnAudioMenu" title="音乐与配音" aria-label="音乐与配音"><svg viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-15v18m4-15v12m4-10v8m4-6v4"/></svg></button><button id="expand" title="切换全屏" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button></div>
+  </header>
+  <main>
+   <div class="brief" aria-live="polite"><div class="era">1939 &nbsp;—&nbsp; 1945</div><h1 id="nation"></h1><div id="english"></div><p id="doctrine"></p></div>
     <div class="setup-bar" id="singleSetup">
       <div class="setup-group">
-        <label>敌方阵营</label>
+        <label for="selEnemyNation">敌方阵营</label>
         <select id="selEnemyNation">
-          <option value="random">随机敌方阵营</option>
+          <option value="random">随机阵营</option>
           <option value="Germany">德国 · Germany</option>
           <option value="Soviet Union">苏联 · Soviet Union</option>
           <option value="Britain">英国 · Britain</option>
@@ -28,14 +21,14 @@
         </select>
       </div>
       <div class="setup-group">
-        <label>AI 指挥难度</label>
+        <label>对战难度</label>
         <div class="diff-pills" id="diffPills">
           <button class="dpill" data-d="easy">新兵</button>
           <button class="dpill active" data-d="normal">老兵</button>
           <button class="dpill" data-d="hard">将军</button>
         </div>
       </div>
-      <button class="launch-btn serif" id="btnStartBattle">开始战役</button>
+      <button class="launch-btn serif" id="btnStartBattle">开始战役　→</button>
     </div>
 
     <div class="lan-panel" id="lanSetup" hidden>
@@ -52,7 +45,7 @@
             <button class="mbtn" id="btnJoinCode" style="border-color:var(--brass);color:var(--brass2)">加入房间</button>
           </div>
         </div>
-        <div class="lan-rooms-head">
+        <button id="lanBuild" class="mbtn">编辑出战卡组</button><div class="lan-rooms-head">
           <span>局域网在线房间</span>
           <button class="tbtn" id="btnRefreshRooms">刷新列表</button>
         </div>
@@ -64,21 +57,48 @@
           <div class="wait-code" id="waitRoomCode">----</div>
           <div class="wait-link" id="waitInviteLink"></div>
           <div style="display:flex;gap:10px;justify-content:center;margin-top:10px">
-            <button class="launch-btn" id="btnCopyInvite" style="padding:8px 18px;font-size:13px">📋 复制邀请链接</button>
+            <button class="launch-btn" id="btnCopyInvite" style="padding:8px 18px;font-size:13px">复制邀请链接</button>
             <button class="mbtn" id="btnCancelRoom">取消等待</button>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="mrow">
-      <button class="mbtn" id="btnRules">📖 规则说明</button>
-      <button class="mbtn" id="btnGallery">🃏 卡牌图鉴</button>
-      <button class="mbtn" id="btnAudioMenu">🔊 音乐与配音</button>
-    </div>
-  </div>
-</div>
 
+   <button id="deckPreview" aria-label="编辑当前阵营卡组"></button>
+  </main>
+  <footer><div class="index"><span id="sceneNo">01</span> / 05</div><div id="factionBtns" aria-label="选择阵营"></div>
+   <div class="arrows"><button id="previous" aria-label="上一阵营">←</button><button id="next" aria-label="下一阵营">→</button></div>
+  </footer>
+ </div>
+</div>
+<dialog id="builder" aria-labelledby="buildTitle">
+ <header><h2 id="buildTitle"></h2><button id="inspectDraft">检阅卡组</button><button id="leaveBuild" aria-label="关闭编辑器">×</button></header>
+ <div class="planner">
+  <select id="plan" aria-label="组牌打法"><option value="balanced">均衡</option><option value="rush">快攻</option><option value="control">控场</option></select>
+  <button id="generateDeck">智能组牌</button><button id="fillDeck">补齐空位</button>
+  <span id="mix"></span>
+ </div>
+ <div class="workbench">
+  <section class="pool">
+   <div class="findCard"><input id="deckQuery" type="search" placeholder="搜索卡名或效果" aria-label="搜索卡名或效果"><select id="deckType" aria-label="兵种筛选"></select></div>
+   <div id="supply"></div>
+  </section>
+  <section class="roster">
+   <h3>出战卡组 <span id="deckSize"></span></h3>
+   <div id="deckList"></div>
+  </section>
+ </div>
+ <div class="buildInfo"><span id="deckHint" role="status"></span><button id="abortSwap">取消替换</button></div>
+ <footer><button id="emptyDeck">清空</button><button id="resetDeck">恢复预组</button><button id="undoDeck">撤销</button><button id="saveDeck">保存并使用</button></footer>
+</dialog>
+<dialog id="review" aria-label="卡组检阅">
+ <button id="exitReview" autofocus>退出检阅　×</button>
+ <div id="reviewCount"></div>
+ <div id="rack"></div>
+ <section id="profile" aria-live="polite"></section>
+ <div class="browse"><button id="priorCard" aria-label="上一张">←</button>切换卡牌<button id="nextCard" aria-label="下一张">→</button></div>
+</dialog>
 <div id="battle" hidden>
   <div id="topbar">
     <span class="brand serif">★ KARDS</span>

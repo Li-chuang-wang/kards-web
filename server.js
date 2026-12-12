@@ -182,8 +182,8 @@ function startRoomGame(room) {
   room.st = ENG.newGame({
     seed: (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0,
     first,
-    a: { nation: p0.nation, deck: DECKS[p0.nation], name: p0.name },
-    b: { nation: p1.nation, deck: DECKS[p1.nation], name: p1.name }
+    a: { nation: p0.nation, deck: p0.deck, name: p0.name },
+    b: { nation: p1.nation, deck: p1.deck, name: p1.name }
   });
   room.status = 'playing';
   const evs = ENG.flushEvents(room.st);
@@ -297,7 +297,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/room/create' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const nation = DECKS[body.nation] ? body.nation : 'Germany';
+      const nation = typeof body.nation === 'string' && Object.hasOwn(DECKS, body.nation) ? body.nation : 'Germany';
+      const deck = body.deck === undefined ? DECKS[nation] : body.deck;
+      if (!ENG.validDeck(nation, deck)) return jsonRes(res, 400, { ok: false, err: '请选择 38 张本阵营卡牌' });
       const name = String(body.name || '指挥官1号').trim().slice(0, 16) || '指挥官1号';
       let code = genCode();
       while (rooms.has(code)) code = genCode();
@@ -307,7 +309,7 @@ const server = http.createServer(async (req, res) => {
         status: 'waiting',
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        players: [{ nation, name, token }, null],
+        players: [{ nation, name, token, deck }, null],
         st: null,
         clients: [null, null]
       };
@@ -321,10 +323,12 @@ const server = http.createServer(async (req, res) => {
       const room = rooms.get(code);
       if (!room) return jsonRes(res, 404, { ok: false, err: '房间不存在或已解散' });
       if (room.players[1]) return jsonRes(res, 409, { ok: false, err: '该房间人数已满' });
-      const nation = DECKS[body.nation] ? body.nation : 'Soviet Union';
+      const nation = typeof body.nation === 'string' && Object.hasOwn(DECKS, body.nation) ? body.nation : 'Soviet Union';
+      const deck = body.deck === undefined ? DECKS[nation] : body.deck;
+      if (!ENG.validDeck(nation, deck)) return jsonRes(res, 400, { ok: false, err: '请选择 38 张本阵营卡牌' });
       const name = String(body.name || '指挥官2号').trim().slice(0, 16) || '指挥官2号';
       const token = genToken();
-      room.players[1] = { nation, name, token };
+      room.players[1] = { nation, name, token, deck };
       startRoomGame(room);
       return jsonRes(res, 200, {
         ok: true,

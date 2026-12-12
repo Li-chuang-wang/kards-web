@@ -23,7 +23,8 @@ function KARDS(DATA){
   function isUnitCard(c){return !!c&&EN.UNITTYPES.indexOf(c.type)>=0;}
   function hasPass(u,k){return !!u&&u.passives.some(function(p){return p.k===k;});}
   function getPass(u,k){if(!u)return null;for(var i=0;i<u.passives.length;i++)if(u.passives[i].k===k)return u.passives[i];return null;}
-  function hasPassKw(u,k){return !!u&&(!!u.kw[k]||u.passives.some(function(p){return p.k==='kw'&&p.kw===k;}));}
+  // mkInst materializes printed and passive keywords; stripping one must persist.
+  function hasPassKw(u,k){return !!(u&&u.kw[k]);}
 
   function needsTarget(eff){
     if(!eff)return false;
@@ -44,12 +45,12 @@ function KARDS(DATA){
       if(p.k==='kw'){if(p.kw==='HeavyArmor')u.kw.HeavyArmor=p.n||1;else u.kw[p.kw]=true;}
     });
     if(c.kws){for(var k in c.kws)if(c.kws[k])u.kw[k]=c.kws[k];}
-    if(c.kws&&c.kws.Shock)u.shockReady=true;
-    if(c.kws&&c.kws.Fury)u.fury=true;
+    if(u.kw.Shock)u.shockReady=true;
+
     return u;
   }
   function mkLightInfantry(owner){
-    var u={uid:UID++,card:'1. Infantry Regiment',owner:owner,line:null,slot:-1,
+    var u={uid:UID++,card:'Light Infantry',owner:owner,line:null,slot:-1,
       atk:1,hp:1,maxHp:1,cost:1,op:0,printed:{atk:1,hp:1,op:0},kw:{},passives:[],
       turnsOnField:0,moved:0,attacked:0,actsUsed:0,smoked:false,ambushT:-1,shockReady:false,
       pinnedT:0,damaged:false,faceDown:false,opMod:0,token:true,dead:false,tempImmuneT:0};
@@ -116,6 +117,7 @@ function KARDS(DATA){
   function cardCost(st,i,h){
     var c=cardOf(h);if(!c)return 0;
     var cost=h.token?Math.min(3,c.cost|0):(c.cost|0);
+    cost=Math.max(0,cost-(h.discount||0));
     if(h.costMult&&h.costMult>1)cost=Math.min(12,cost*h.costMult);
     if(c.eff&&c.eff.passives){
       c.eff.passives.forEach(function(p){
@@ -184,6 +186,9 @@ function KARDS(DATA){
       if(eff.cat==='ground'&&!EN.GROUND(c.type))return false;
       if(eff.cat==='air'&&!EN.AIR(c.type))return false;
       if(eff.type&&c.type!==eff.type)return false;
+      if(eff.zoneWhere&&eff.zoneWhere!==u.line)return false;
+      if(eff.requiresFree&&effOp(st,u)!==0)return false;
+      if(eff.requiresKw&&!hasPassKw(u,eff.requiresKw))return false;
       if(eff.nation&&c.faction!==eff.nation)return false;
       if(eff.cond&&!condOk(st,eff.cond,side,u))return false;
       if(eff.k==='returnHand'&&hasPass(u,'pinImmune'))return false;
@@ -248,6 +253,8 @@ function KARDS(DATA){
     unitsOf(st,victimSide).forEach(function(w){var p=getPass(w,'hqDmgReduce');if(p)red+=(p.n||1);});
     var dmg=Math.max(0,n-red);
     if(dmg<=0)return 0;
+    fireTrigger(st,'beforeHqDamage',{side:victimSide});
+    if(victim.limitDamageTurn===st.turnNo)dmg=1;
     victim.hq.hp-=dmg;
     emit(st,{kind:'hqDamage',side:victimSide,n:dmg,hp:victim.hq.hp,srcUid:src?src.uid:null,dmgKind:kind||'combat'});
     checkOver(st);
@@ -263,12 +270,6 @@ function KARDS(DATA){
         });
       }
       fireTrigger(st,'hqDamaged',{side:victimSide,dmg:dmg,src:src});
-      if(src&&kind==='combat'){
-        var stype=CARDS[src.card]&&CARDS[src.card].type;
-        if(stype==='Artillery'||EN.AIR(stype)){
-          fireTrigger(st,'hqDamagedByAirOrArt',{side:victimSide,dmg:dmg,src:src,unit:src});
-        }
-      }
     }
     return dmg;
   }
@@ -302,10 +303,56 @@ function KARDS(DATA){
 
   function execEffect(st,eff,side,ctx){
     ctx=ctx||{};
-    if(!eff||eff.k==='vanilla')return;
+    if(st.over||!eff||eff.k==='vanilla')return;
     if(eff.cond&&!needsTarget(eff)&&!condOk(st,eff.cond,side,ctx.src))return;
     var me=P(st,side),foe=P(st,opp(side));
     switch(eff.k){
+      case 'setBothHQ':me.hq.hp=foe.hq.hp=eff.n;break;
+      case 'equalizeHands':{
+        const n=Math.min(9,foe.hand.length)-me.hand.length;
+        for(let k=0;k<n&&!st.over;k++)draw(st,side);
+        break;
+      }
+      case 'healByUnits':healHQ(st,side,allUnits(st).length);break;
+      case 'grow':
+        me.creditMax=Math.min(12,me.creditMax+eff.n);
+        me.extraDraw=(me.extraDraw||0)+(eff.extraDraw||0);break;
+      case 'copyUnitHand':{
+        const units=me.hand.filter(h=>isUnitCard(cardOf(h)));
+        if(units.length&&me.hand.length<9)me.hand.push({...units[Math.floor(st.rng()*units.length)]});
+        break;
+      }
+      case 'limitDamage':me.limitDamageTurn=st.turnNo;break;
+      case 'discountOrders':
+        me.hand.forEach(h=>{if(cardOf(h).type==='Order')h.discount=(h.discount||0)+1;});
+        break;
+      case 'drainCredits':foe.credits=0;break;
+      case 'reflect':damageHQ(st,opp(side),ctx.dmg,null,'effect');break;
+      case 'rescue':
+        for(let i=0;i<2;i++)execEffect(st,{k:'addCard',card:ctx.dead.card},side,ctx);
+        break;
+      case 'radar':{
+        const pool=Object.keys(CARDS).filter(n=>CARDS[n].faction==='Britain'&&EN.AIR(CARDS[n].type));
+        const delta=n=>Math.abs(CARDS[n].cost-ctx.unit.cost);
+        const min=Math.min(...pool.map(delta));
+        const closest=pool.filter(n=>delta(n)===min);
+        if(closest.length)execEffect(st,{k:'addCard',card:closest[Math.floor(st.rng()*closest.length)]},side,ctx);
+        break;
+      }
+      case 'airDefense':
+        if(EN.AIR(CARDS[ctx.unit.card].type))killUnit(st,ctx.unit,null);
+        else dealDamage(st,ctx.unit,3,null,'effect');
+        break;
+      case 'cancelOrder':
+        ctx.order.cancelled=true;
+        if(eff.defense){
+          const ally=ctx.order.target;
+          ally.hp+=eff.defense;ally.maxHp+=eff.defense;
+          emit(st,{kind:'buff',uid:ally.uid,a:0,d:eff.defense});
+        }
+        if(eff.draw)draw(st,side);
+        break;
+      case 'selfHqDamage':damageHQ(st,side,eff.n,null,'effect');break;
       case 'dmgHq':
         damageHQ(st,opp(side),eff.n||1,ctx.src,'effect');
         log(st,(ctx.label||'效果')+'：敌方总部受到 '+(eff.n||1)+' 点伤害');
@@ -319,7 +366,10 @@ function KARDS(DATA){
         var u=resolveTarget(st,eff,side,ctx);
         if(u){
           if(ctx.isOrder&&u.owner!==side&&hasPass(u,'onOrderTargetedDraw'))draw(st,u.owner);
-          dealDamage(st,u,eff.n||1,ctx.src,'effect');
+          let power=eff.n||1;
+          if(eff.airPower&&unitsOf(st,side).some(x=>EN.AIR(CARDS[x.card].type)))power=eff.airPower;
+          if(eff.isolatedPower&&!adjacentUnits(st,u).length)power=eff.isolatedPower;
+          dealDamage(st,u,power,ctx.src,'effect');
           if(eff.drawOnKill&&u.dead)draw(st,side);
         }
         break;
@@ -336,8 +386,8 @@ function KARDS(DATA){
         var uo=resolveTarget(st,eff,side,ctx);
         if(uo){
           if(ctx.isOrder&&uo.owner!==side&&hasPass(uo,'onOrderTargetedDraw'))draw(st,uo.owner);
-          var over=Math.max(0,(eff.n||4)-uo.hp);
-          dealDamage(st,uo,eff.n||4,ctx.src,'effect');
+          const before=uo.hp;
+          const over=Math.max(0,dealDamage(st,uo,eff.n||4,ctx.src,'effect')-before);
           if(over>0&&!st.over){
             damageHQ(st,opp(side),over,ctx.src,'effect');
             log(st,(ctx.label||'效果')+'：溢出 '+over+' 点伤害打击敌方总部');
@@ -423,7 +473,7 @@ function KARDS(DATA){
         break;
       }
       case 'destroyAll':{
-        allUnits(st).slice().forEach(function(x){if(x.owner!==side&&!x.dead&&canEffectHit(st,x))killUnit(st,x,ctx.src);});
+        effTargets(st,eff,side,ctx).forEach(t=>killUnit(st,findUnit(st,t.uid),ctx.src));
         break;
       }
       case 'buff':case 'buffSelf':{
@@ -436,15 +486,29 @@ function KARDS(DATA){
             if(eff.cat==='air'&&!EN.AIR(CARDS[x.card].type))return;
             if(eff.type&&CARDS[x.card].type!==eff.type)return;
             if(eff.nation&&CARDS[x.card].faction!==eff.nation)return;
-            if(eff.zoneWhere==='front'&&x.line!=='front')return;
+            if(eff.zoneWhere&&x.line!==eff.zoneWhere)return;
+            if(eff.exceptNation===CARDS[x.card].faction)return;
+            if(eff.damagedOnly&&x.hp>=x.maxHp)return;
+            if(eff.card&&x.card!==eff.card)return;
             list.push(x);
           });
         }else if(eff.zone==='enemyTarget'){var t4=resolveTarget(st,eff,side,ctx);if(t4)list=[t4];}
         list.forEach(function(x){
           if(x.faceDown||x.dead)return;
-          x.atk+=eff.a||0;x.hp+=eff.d||0;if((eff.d||0)>0)x.maxHp+=eff.d;
-          emit(st,{kind:'buff',uid:x.uid,a:eff.a||0,d:eff.d||0});
-          log(st,(ctx.label||'效果')+'：'+x.card+' '+((eff.a||0)>=0?'+':'')+(eff.a||0)+'/'+((eff.d||0)>=0?'+':'')+(eff.d||0));
+          if(eff.kw)x.kw[eff.kw]=true;
+          const a=eff.doubleStats?x.atk:eff.a||0,d=eff.doubleStats?x.hp:eff.d||0;
+          if(eff.repair){x.hp=x.maxHp;x.damaged=false;}
+          if(eff.zeroOp){x.op=0;x.opMod=0;}
+          if(eff.temporary){
+            x.turnAttack=(x.turnAttack||0)+a;
+            x.turnOp=(x.turnOp||0)+(eff.op||0);
+            x.opMod+=eff.op||0;
+          }
+          if(eff.expire)x.expireTurn=st.turnNo;
+          x.atk+=a;x.hp+=d;if(d>0)x.maxHp+=d;
+          if(eff.matchHp)x.atk=x.hp;
+          emit(st,{kind:'buff',uid:x.uid,a:a,d:d});
+          log(st,(ctx.label||'效果')+'：'+x.card+' '+x.atk+'/'+x.hp);
         });
         break;
       }
@@ -452,6 +516,11 @@ function KARDS(DATA){
         var bk=resolveTarget(st,eff,side,ctx);
         if(bk&&!bk.dead){
           bk.atk+=eff.a||0;bk.hp+=eff.d||0;if((eff.d||0)>0)bk.maxHp+=eff.d;
+          if(eff.temporary){
+            bk.turnAttack=(bk.turnAttack||0)+(eff.a||0);
+            if(eff.kw==='Fury'&&!bk.kw.Fury)bk.turnFury=true;
+          }
+          if(eff.removeKw)delete bk.kw[eff.removeKw];
           if(eff.kw)bk.kw[eff.kw]=true;
           emit(st,{kind:'buff',uid:bk.uid,a:eff.a||0,d:eff.d||0,kw:eff.kw});
           log(st,(ctx.label||'效果')+'：'+bk.card+' +'+(eff.a||0)+'/+'+(eff.d||0)+(eff.kw?' & '+eff.kw:''));
@@ -648,6 +717,10 @@ function KARDS(DATA){
 
   function killUnit(st,u,src){
     if(!u||u.dead)return;
+    removeCasualty(st,u);
+    deathEffects(st,u,src);
+  }
+  function removeCasualty(st,u){
     u.dead=true;
     var oldLine=u.line,oldSlot=u.slot;
     removeFromLine(st,u);
@@ -655,6 +728,8 @@ function KARDS(DATA){
     log(st,u.card+' 被消灭');
     emit(st,{kind:'kill',uid:u.uid,card:u.card,owner:u.owner,line:oldLine,slot:oldSlot});
 
+  }
+  function deathEffects(st,u,src){
     // Deathrattle: T-60 adds T-34 1942
     var addPass=getPass(u,'onDeathAddCard');
     if(addPass&&CARDS[addPass.card]&&P(st,u.owner).hand.length<9){
@@ -670,10 +745,8 @@ function KARDS(DATA){
       }
     });
 
-    var killerSide=(src&&!src.dead)?src.owner:opp(u.owner);
-    fireTrigger(st,'friendlyDestroy',{dead:u,src:src,side:killerSide});
-
-    if(src&&!src.dead){
+    fireTrigger(st,'friendlyDestroy',{dead:u,src:src,side:u.owner});
+    if(src&&src.owner!==u.owner){
       if(hasPassKw(src,'Salvage')){
         var pp=P(st,src.owner);
         if(pp.hand.length<9){
@@ -698,34 +771,31 @@ function KARDS(DATA){
     u.line=null;u.slot=-1;
   }
   function fireTrigger(st,kind,ctx){
-    ctx=ctx||{};
-    [0,1].forEach(function(si){
-      if(ctx.side!=null){
-        if(kind.indexOf('enemy')===0){if(si===ctx.side)return;}
-        else{if(si!==ctx.side)return;}
-      }
-      var p=P(st,si);
-      for(var i=p.counters.length-1;i>=0;i--){
-        var c=p.counters[i];
-        if(c.trigger===kind){
-          p.counters.splice(i,1);p.disc.push(c.card);
-          log(st,'反制触发：'+c.card);
-          emit(st,{kind:'counterTrigger',side:si,card:c.card});
-          execEffect(st,c.eff,si,Object.assign({label:c.card},ctx));
-        }
-      }
-    });
+    const side=kind.startsWith('enemy')?opp(ctx.side):ctx.side;
+    fireTriggerAt(st,side,kind,ctx);
   }
-  function fireTriggerAt(st,i,kind,ctx){
-    var p=P(st,i);
-    for(var j=p.counters.length-1;j>=0;j--){
-      var c=p.counters[j];
-      if(c.trigger===kind){
-        p.counters.splice(j,1);p.disc.push(c.card);
-        log(st,'反制触发：'+c.card);
-        emit(st,{kind:'counterTrigger',side:i,card:c.card});
-        execEffect(st,c.eff,i,Object.assign({label:c.card},ctx||{}));
+  function fireTriggerAt(st,side,kind,ctx={}){
+    const p=P(st,side);
+    // Resolve newest first. A reaction can remove a unit or trigger another reaction.
+    for(const c of p.counters.slice().reverse()){
+      if(st.over)break;
+      const idx=p.counters.indexOf(c);
+      if(idx<0||c.trigger!==kind)continue;
+      const e=c.eff,order=ctx.order,u=ctx.unit;
+      if(order){
+        if(order.cancelled)break;
+        if(e.minCost&&order.cost<e.minCost)continue;
+        if(e.targetFriendly&&order.target?.owner!==side)continue;
       }
+      if(kind==='enemyStrike'&&(!u||u.dead))break;
+      if(e.hqAirOnly&&(!ctx.hq||!['Artillery','Fighter','Bomber'].includes(CARDS[u.card].type)))continue;
+      if(u&&u.dead&&(needsTarget(e)||e.k==='destroyTriggeredUnit'))continue;
+      const context={...ctx,label:c.card};
+      if(u&&needsTarget(e))context.target={kind:'unit',uid:u.uid};
+      p.counters.splice(idx,1);p.disc.push(c.card);
+      log(st,'反制触发：'+c.card);
+      emit(st,{kind:'counterTrigger',side,card:c.card});
+      execEffect(st,e,side,context);
     }
   }
   function checkOver(st){
@@ -739,53 +809,7 @@ function KARDS(DATA){
 
   // ---------- turn flow ----------
   function startTurn(st,i){
-    st.active=i;st.turnNo++;
-    var p=P(st,i);
-    p.ordersThisTurn=0;
-    if(p.skipNextGrowth){
-      p.skipNextGrowth=false;
-      p.credits=p.creditMax;
-      log(st,p.name+' 受到封锁：本回合未增加指挥点槽且未抽牌');
-    }else{
-      p.creditMax=Math.min(12,p.creditMax+1);
-      p.credits=p.creditMax;
-    }
-    unitsOf(st,i).forEach(function(u){
-      u.moved=0;u.attacked=0;u.actsUsed=0;u.ambushT=-1;u.turnsOnField++;u.tempImmuneT=0;
-      if(u.kw.Mobilize&&!u.damaged){
-        u.atk+=1;u.hp+=1;u.maxHp+=1;
-        emit(st,{kind:'buff',uid:u.uid,a:1,d:1});
-        log(st,u.card+' 动员 +1/+1');
-      }
-      if(hasPass(u,'turnStartFullRepair')&&u.hp<u.maxHp){
-        u.hp=u.maxHp;u.damaged=false;
-        log(st,u.card+' 回合开始完全修复');
-      }
-      if(hasPass(u,'turnStartFullRepairBuff')){
-        u.hp=u.maxHp+1;u.maxHp+=1;u.atk+=1;u.damaged=false;
-        emit(st,{kind:'buff',uid:u.uid,a:1,d:1});
-        log(st,u.card+' 完全修复并 +1/+1');
-      }
-      if(hasPass(u,'turnStartAirImmunity')){
-        var airs=unitsOf(st,i).filter(function(a){return EN.AIR(CARDS[a.card].type);});
-        if(airs.length){
-          var aPick=airs[Math.floor(st.rng()*airs.length)];
-          aPick.tempImmuneT=1;
-          log(st,u.card+'：给予 '+aPick.card+' 本回合免疫');
-        }
-      }
-    });
-    fireTriggerAt(st,i,'turnStart');
-    if(!st.over&&!p._justSkippedDraw){
-      // Only draw if not frozen (note: skipNextGrowth was cleared above, track properly)
-    }
-    log(st,'══ 回合 '+st.turnNo+' · '+p.name+' · 指挥点 '+p.credits+'/'+p.creditMax+' ══');
-    emit(st,{kind:'turnStart',side:i,turnNo:st.turnNo,credits:p.credits,creditMax:p.creditMax});
-  }
-
-  // Fix startTurn draw handling cleanly:
-  var _origStartTurn=startTurn;
-  startTurn=function(st,i){
+    if(st.over)return;
     st.active=i;st.turnNo++;
     var p=P(st,i);
     p.ordersThisTurn=0;
@@ -798,8 +822,9 @@ function KARDS(DATA){
       p.creditMax=Math.min(12,p.creditMax+1);
       p.credits=p.creditMax;
     }
+    unitsOf(st,i).forEach(function(u){u.tempImmuneT=0;});
     unitsOf(st,i).forEach(function(u){
-      u.moved=0;u.attacked=0;u.actsUsed=0;u.ambushT=-1;u.turnsOnField++;u.tempImmuneT=0;
+      u.moved=0;u.attacked=0;u.actsUsed=0;u.ambushT=-1;u.turnsOnField++;
       if(u.kw.Mobilize&&!u.damaged){
         u.atk+=1;u.hp+=1;u.maxHp+=1;
         emit(st,{kind:'buff',uid:u.uid,a:1,d:1});
@@ -819,6 +844,8 @@ function KARDS(DATA){
     });
     fireTriggerAt(st,i,'turnStart');
     if(!frozen&&!st.over)draw(st,i);
+    while(p.extraDraw>0&&!st.over){p.extraDraw--;draw(st,i);}
+    if(st.over)return;
     log(st,'══ 回合 '+st.turnNo+' · '+p.name+' · 指挥点 '+p.credits+'/'+p.creditMax+' ══');
     emit(st,{kind:'turnStart',side:i,turnNo:st.turnNo,credits:p.credits,creditMax:p.creditMax});
   };
@@ -826,7 +853,12 @@ function KARDS(DATA){
   function endTurn(st){
     if(st.over)return;
     var i=st.active;
-    unitsOf(st,i).forEach(function(u){if(u.pinnedT>0)u.pinnedT--;});
+    unitsOf(st,i).forEach(function(u){if(u.pinnedT>0)u.pinnedT--;
+      u.tempImmuneT=0;
+      if(u.expireTurn===st.turnNo){killUnit(st,u,null);return;}
+      if(u.turnOp){u.opMod-=u.turnOp;u.turnOp=0;}
+      if(u.turnAttack){u.atk-=u.turnAttack;u.turnAttack=0;}
+      if(u.turnFury){delete u.kw.Fury;u.turnFury=false;}});
     unitsOf(st,i).forEach(function(u){
       if(hasPass(u,'turnEndDrawCtrlFront')&&frontOwner(st)===i){
         draw(st,i);log(st,u.card+'：控制前线，抽一张牌');
@@ -857,27 +889,31 @@ function KARDS(DATA){
   }
 
   function playCard(st,i,handIdx,opt){
+    if(st.over||st.active!==i)return err('当前无法行动');
     opt=opt||{};
     var p=P(st,i),h=p.hand[handIdx];
-    if(!h)return err('没有这张牌');
+    if(!Number.isInteger(handIdx)||!h)return err('没有这张牌');
     var c=cardOf(h);
     var cost=cardCost(st,i,h);
     if(p.credits<cost)return err('指挥点不足（需要 '+cost+'，现有 '+p.credits+'）');
     if(isUnitCard(c)){
       var sl=(opt.slot!=null)?opt.slot:openSlot(st,i);
-      if(sl<0||sl>3||p.sup[sl])return err('支援阵线已满');
+      if(!Number.isInteger(sl)||sl<0||sl>3||p.sup[sl])return err('支援阵线已满');
+      var dep=deployEffectOf(c);
+      if(opt.target&&(!dep||!needsTarget(dep)||!effTargets(st,dep,i,{}).some(t=>t.kind===opt.target.kind&&t.uid===opt.target.uid)))return err('部署目标不合法');
       p.hand.splice(handIdx,1);p.credits-=cost;
       var u=mkInst(h.card,i);u.line='sup';u.slot=sl;
       if(h.token){u.token=true;u.atk=1;u.hp=1;u.maxHp=1;u.cost=Math.min(3,c.cost);u.printed={atk:1,hp:1,op:u.cost};}
       if(hasPassKw(u,'Covert')){u.faceDown=true;u.op=1;}
       p.sup[sl]=u;
-      log(st,p.name+' 部署 '+c.name+(u.token?'（收缴副本）':'')+(u.faceDown?'（隐蔽）':''));
+      log(st,p.name+' 部署 '+h.card+(u.token?'（收缴副本）':'')+(u.faceDown?'（隐蔽）':''));
       emit(st,{kind:'deploy',side:i,uid:u.uid,card:h.card,unitType:c.type,line:'sup',slot:sl});
       onDeploy(st,i,u,c,opt.target||null);
       return {ok:true,uid:u.uid};
     }
     if(c.type==='Order'){
       var eff0=primaryOrderEffect(c);
+      if(!eff0)return err('该指令尚未实现，未消耗卡牌和指挥点');
       if(eff0&&eff0.cond&&!needsTarget(eff0)&&!condOk(st,eff0.cond,i,null)){
         return err('不满足指令发动条件');
       }
@@ -885,16 +921,18 @@ function KARDS(DATA){
         var valid=effTargets(st,eff0,i,{});
         if(!valid.length)return err('场上没有合法目标');
         if(opt.target){
-          var match=valid.some(function(x){return x.uid===opt.target.uid;});
+          var match=valid.some(function(x){return x.kind===opt.target.kind&&x.uid===opt.target.uid;});
           if(!match)return err('该目标不合法');
         }
       }
       p.hand.splice(handIdx,1);p.credits-=cost;
       p.ordersThisTurn++;
-      log(st,p.name+' 使用指令：'+c.name);
+      log(st,p.name+' 使用指令：'+h.card);
       emit(st,{kind:'order',side:i,card:h.card,targetUid:opt.target?opt.target.uid:null});
-      ((c.eff&&c.eff.effects)||[]).forEach(function(e){
-        execEffect(st,e,i,{target:opt.target||null,label:c.name,isOrder:true});
+      const order={cost,target:opt.target?findUnit(st,opt.target.uid):null,cancelled:false};
+      fireTrigger(st,'enemyOrder',{side:i,order});
+      if(!order.cancelled&&!st.over)((c.eff&&c.eff.effects)||[]).forEach(function(e){
+        execEffect(st,e,i,{target:opt.target||null,label:h.card,isOrder:true});
       });
       p.disc.push(h.card);
       // Utsunomiya Regiment: when enemy plays an order, deal 2 dmg to enemy HQ
@@ -937,7 +975,7 @@ function KARDS(DATA){
       if(!same){
         var d=P(st,i).bondN+1;P(st,i).bondN=d;
         damageHQ(st,opp(i),d,u,'effect');
-        log(st,'协力：'+c.name+' 离国作战，敌方总部受 '+d+' 点士气伤害');
+        log(st,'协力：'+u.card+' 离国作战，敌方总部受 '+d+' 点士气伤害');
       }
     }
     u.passives.forEach(function(p){
@@ -952,7 +990,7 @@ function KARDS(DATA){
       if(p.k==='onlyUnit'&&unitsOf(st,i).length===1){u.atk+=p.a;u.hp+=p.d;u.maxHp+=p.d;}
     });
     ((c.eff&&c.eff.effects)||[]).forEach(function(e){
-      if(e.phase==='deploy')execEffect(st,e,i,{src:u,label:c.name,target:target||null});
+      if(e.phase==='deploy')execEffect(st,e,i,{src:u,label:u.card,target:target||null});
     });
     fireTrigger(st,'enemyDeploy',{deployed:u,unit:u,side:i});
   }
@@ -961,8 +999,8 @@ function KARDS(DATA){
   function sickness(u){return u.turnsOnField===0&&!hasPassKw(u,'Blitz');}
   function budget(u){
     var t=CARDS[u.card].type;
-    if(t==='Tank'||hasPass(u,'moveAndAttack'))return{mv:1,at:1};
-    if(u.fury||hasPassKw(u,'Fury'))return{tot:2};
+    if(t==='Tank'||hasPass(u,'moveAndAttack'))return{mv:1,at:hasPassKw(u,'Fury')?2:1};
+    if(hasPassKw(u,'Fury'))return{tot:2};
     return{tot:1};
   }
   function movesLeft(u){var b=budget(u);if(b.tot!=null)return Math.max(0,b.tot-u.actsUsed);return Math.max(0,b.mv-u.moved);}
@@ -1004,6 +1042,7 @@ function KARDS(DATA){
     return true;
   }
   function moveUnit(st,i,uid){
+    if(st.over||st.active!==i)return err('当前无法行动');
     var u=findUnit(st,uid);if(!u)return err('无此单位');
     if(!canMove(st,i,u))return err('无法推进前线');
     var p=P(st,i),oc=effOp(st,u);
@@ -1018,6 +1057,7 @@ function KARDS(DATA){
     var mh=getPass(u,'onSelfMoveFrontHealHq');
     if(mh)healHQ(st,i,mh.n||2);
     fireTrigger(st,'selfMoveFront',{unit:u,side:i});
+    if(wasEmpty)fireTrigger(st,'enemyCapture',{unit:u,side:i});
     fireTrigger(st,'enemyMoveFront',{unit:u,side:i});
     return {ok:true};
   }
@@ -1026,7 +1066,7 @@ function KARDS(DATA){
     if(!u||u.owner!==i||u.dead)return res;
     if(!canAct(u)||sickness(u))return res;
     if(attacksLeft(u)<=0)return res;
-    if(hasPass(u,'cannotAttackUnits'))return res;
+
     var c=CARDS[u.card],t=c.type,foe=opp(i);
     function lineUnits(line,owner){
       var r=[];
@@ -1036,14 +1076,15 @@ function KARDS(DATA){
     }
     function guardOn(line){return lineUnits(line,foe).some(function(x){return hasPassKw(x,'Guard');});}
     function addTargets(line){
+      if(hasPass(u,'cannotAttackUnits'))return;
       var us=lineUnits(line,foe);
       var hasGuard=us.some(function(x){return hasPassKw(x,'Guard');});
       us.forEach(function(x){
         if(x.kw.Smokescreen&&!x.smoked)return;
         if(hasGuard&&!hasPassKw(x,'Guard')&&t!=='Artillery'&&t!=='Bomber')return;
         if(t==='Bomber'){
-          var fs=lineUnits(line,foe).filter(function(y){return CARDS[y.card].type==='Fighter';});
-          if(fs.length&&CARDS[x.card].type!=='Fighter')return;
+          var fs=lineUnits(line,foe).filter(function(y){return CARDS[y.card]&&CARDS[y.card].type==='Fighter';});
+          if(fs.length&&(!CARDS[x.card]||CARDS[x.card].type!=='Fighter'))return;
         }
         res.units.push(x.uid);
       });
@@ -1053,14 +1094,15 @@ function KARDS(DATA){
       else{addTargets('sup');if(!guardOn('sup'))res.hq=true;}
     }else{
       addTargets('sup');addTargets('front');
-      if(!guardOn('sup'))res.hq=true;
+      res.hq=t==='Artillery'||t==='Bomber'||!guardOn('sup');
+      if(t==='Bomber'&&lineUnits('sup',foe).some(function(x){return CARDS[x.card]&&CARDS[x.card].type==='Fighter';}))res.hq=false;
     }
     var ignoreNoHq=unitsOf(st,i).some(function(w){return hasPass(w,'ignoreCannotAttackHQ');});
     if(hasPass(u,'cannotAttackHQ')&&!ignoreNoHq)res.hq=false;
     return res;
   }
   function haOf(x){return Math.min(3,x.kw.HeavyArmor||0);}
-  function hitPow(st,a,dfn){
+  function hitPow(st,a,dfn,estimate){
     var pow=effAtk(st,a),mm=1;
     a.passives.forEach(function(pass){
       if(dfn&&pass.k==='bonusVs'&&matchType(pass.type,CARDS[dfn.card].type))pow+=pass.n;
@@ -1068,25 +1110,30 @@ function KARDS(DATA){
       if(dfn&&pass.k==='dmgMultVs'&&matchType(pass.type,CARDS[dfn.card].type))mm=pass.mult;
       if(!dfn&&pass.k==='bonusVsHq')pow+=pass.n;
     });
-    if(hasPass(a,'katyushaBonus')&&st.rng()<0.5)pow+=1;
+    if(!estimate&&hasPass(a,'katyushaBonus')&&st.rng()<0.5)pow+=1;
     return {pow:Math.max(0,pow),mm:mm};
   }
-  function strike(st,a,dfn){
-    var hp2=hitPow(st,a,dfn);
-    var dr=hasPass(dfn,'dmgReduce')?(getPass(dfn,'dmgReduce').n||1):0;
-    var n=Math.max(0,Math.floor(hp2.pow*hp2.mm)-haOf(dfn)-dr);
-    if(dfn.kw.Immunity||dfn.tempImmuneT>0){log(st,dfn.card+' 免疫伤害');return 0;}
-    dfn.hp-=n;dfn.damaged=true;if(dfn.kw.Mobilize)delete dfn.kw.Mobilize;
-    dfn.faceDown=false;
-    if(n>0){
-      emit(st,{kind:'damage',uid:dfn.uid,n:n,hp:dfn.hp,dmgKind:'combat'});
-      if(hasPass(dfn,'onDamagedHealHq'))healHQ(st,dfn.owner,n);
-      if(hasPass(a,'deathtouch')&&dfn.hp>0)dfn.hp=0;
-    }
-    return n;
+  function avoidsCounter(a,d){
+    var type=CARDS[a.card].type;
+    return a.shockReady||type==='Artillery'||(type==='Bomber'&&CARDS[d.card].type!=='Fighter');
+  }
+  function combatDamage(st,a,d,estimate){
+    if(d.kw.Immunity||d.tempImmuneT>0)return 0;
+    var hit=hitPow(st,a,d,estimate),red=getPass(d,'dmgReduce');
+    return Math.max(0,Math.floor(hit.pow*hit.mm)-haOf(d)-(red?(red.n||1):0));
+  }
+  function strike(st,a,d,n){
+    d.faceDown=false;
+    if(n<=0)return;
+    d.hp-=n;d.damaged=true;delete d.kw.Mobilize;
+    if(hasPass(a,'deathtouch')&&d.hp>0)d.hp=0;
+    emit(st,{kind:'damage',uid:d.uid,n:n,hp:d.hp,dmgKind:'combat'});
+    if(hasPass(d,'onDamagedHealHq'))healHQ(st,d.owner,n);
   }
   function attack(st,i,uid,target){
+    if(st.over||st.active!==i)return err('当前无法行动');
     var u=findUnit(st,uid);if(!u)return err('无此单位');
+    if(!target||!['unit','hq'].includes(target.kind))return err('无效攻击目标');
     var tg=attackTargetsFor(st,i,u);
     if(target.kind==='hq'){if(!tg.hq)return err('无法攻击敌方总部');}
     else if(tg.units.indexOf(target.uid)<0)return err('无法攻击该目标');
@@ -1098,7 +1145,10 @@ function KARDS(DATA){
     u.faceDown=false;
     u.passives.forEach(function(pass){if(pass.k==='opCostPerAttack')u.opMod+=pass.n;});
 
+    fireTrigger(st,'enemyStrike',{side:i,unit:u,hq:target.kind==='hq'});
+    if(u.dead||st.over)return {ok:true};
     if(target.kind==='hq'){
+      u.shockReady=false;
       var dmg=hitPow(st,u,null).pow;
       emit(st,{kind:'attack',side:i,srcUid:u.uid,targetKind:'hq',targetSide:opp(i),unitType:CARDS[u.card].type,card:u.card});
       log(st,p.name+' 的 '+u.card+' 突击敌方总部：'+dmg+' 伤害');
@@ -1117,31 +1167,30 @@ function KARDS(DATA){
 
     var d=findUnit(st,target.uid);if(!d)return err('目标不存在');
     emit(st,{kind:'attack',side:i,srcUid:u.uid,targetKind:'unit',targetUid:d.uid,unitType:CARDS[u.card].type,card:u.card});
-    var noCounter=(CARDS[u.card].type==='Artillery')||(CARDS[u.card].type==='Bomber'&&CARDS[d.card].type!=='Fighter');
-    var shockNo=u.shockReady;
-    var ambush=(hasPassKw(d,'Ambush')&&d.ambushT!==st.turnNo);
+    var safe=avoidsCounter(u,d);
+    u.shockReady=false;
+    var ambush=!safe&&hasPassKw(d,'Ambush')&&d.ambushT!==st.turnNo;
+    var back=safe?0:combatDamage(st,d,u);
     if(ambush){
       d.ambushT=st.turnNo;
-      var n1=strike(st,d,u);
-      log(st,'伏击：'+d.card+' 先制打击 '+u.card+'，'+n1+' 伤害');
-      if(u.hp<=0){killUnit(st,u,d);}
-      else{
-        var n2=strike(st,u,d);
-        log(st,u.card+' 回击 '+n2+' 伤害');
-        if(d.hp<=0)killUnit(st,d,u);
-      }
-      if(u.shockReady)u.shockReady=false;
-    }else{
-      var nd=strike(st,u,d);
-      log(st,p.name+' 的 '+u.card+' 攻击 '+d.card+'：'+nd+' 伤害'+((noCounter||shockNo)?'（无反击）':''));
-      if(d.hp<=0)killUnit(st,d,u);
-      else if(!noCounter&&!shockNo){
-        var nc=strike(st,d,u);
-        if(nc>0)log(st,d.card+' 反击：'+nc+' 伤害');
-        if(u.hp<=0)killUnit(st,u,d);
-      }
-      if(u.shockReady)u.shockReady=false;
+      strike(st,d,u,back);
+      log(st,'伏击：'+d.card+' 先制打击 '+u.card+'，'+back+' 伤害');
     }
+    // Only Ambush can prevent the initial blow. Snapshot both values before removals.
+    if(u.hp>0){
+      var nd=combatDamage(st,u,d);
+      strike(st,u,d,nd);
+      log(st,p.name+' 的 '+u.card+' 攻击 '+d.card+'：'+nd+' 伤害'+(safe?'（无反击）':''));
+      if(!safe&&!ambush){
+        strike(st,d,u,back);
+        log(st,d.card+' 反击：'+back+' 伤害');
+      }
+    }
+    var fallen=[];
+    if(d.hp<=0)fallen.push([d,u]);
+    if(u.hp<=0)fallen.push([u,d]);
+    fallen.forEach(function(pair){removeCasualty(st,pair[0]);});
+    fallen.forEach(function(pair){deathEffects(st,pair[0],pair[1]);});
     fireTrigger(st,'selfAttack',{unit:u,target:d,side:i});
     fireTrigger(st,'enemyAttack',{unit:u,target:d,side:i});
     return {ok:true};
@@ -1156,6 +1205,7 @@ function KARDS(DATA){
       if(isUnitCard(c)){if(openSlot(st,i)>=0)r.push({hi:hi,kind:'unit'});}
       else if(c.type==='Order'){
         var eff0=primaryOrderEffect(c);
+        if(!eff0)return;
         if(eff0&&eff0.cond&&!needsTarget(eff0)&&!condOk(st,eff0.cond,i,null))return;
         if(eff0&&needsTarget(eff0)&&!effTargets(st,eff0,i,{}).length)return;
         r.push({hi:hi,kind:'Order'});
@@ -1196,8 +1246,8 @@ function KARDS(DATA){
         var tg=attackTargetsFor(st,i,u);
         var oc=effOp(st,u);
         if(tg.hq&&remCr>=oc){
-          hqAttackers.push({u:u,oc:oc,dmg:hitPow(st,u,null).pow});
-          totalHqDmg+=hitPow(st,u,null).pow;
+          hqAttackers.push({u:u,oc:oc,dmg:hitPow(st,u,null,true).pow});
+          totalHqDmg+=hqAttackers[hqAttackers.length-1].dmg;
           remCr-=oc;
         }
       });
@@ -1215,11 +1265,10 @@ function KARDS(DATA){
       var best=null;
       tg.units.forEach(function(uid){
         var d=findUnit(st,uid);if(!d)return;
-        var hp2=hitPow(st,u,d);
-        var dmg=Math.max(0,Math.floor(hp2.pow*hp2.mm)-haOf(d));
-        var noBack=(CARDS[u.card].type==='Artillery')||(CARDS[u.card].type==='Bomber'&&CARDS[d.card].type!=='Fighter')||u.shockReady;
-        var back=noBack?0:Math.max(0,effAtk(st,d)-haOf(u));
-        var ambushPen=(hasPassKw(d,'Ambush')&&d.ambushT!==st.turnNo&&effAtk(st,d)>=u.hp)?-50:0;
+        var dmg=combatDamage(st,u,d,true);
+        var noBack=avoidsCounter(u,d);
+        var back=noBack?0:combatDamage(st,d,u,true);
+        var ambushPen=(hasPassKw(d,'Ambush')&&d.ambushT!==st.turnNo&&back>=u.hp)?-1000:0;
         var sc=effAtk(st,d)*3+d.hp+ambushPen;
         if(hasPassKw(d,'Guard'))sc+=14;
         if(dmg>=d.hp||(hasPass(u,'deathtouch')&&dmg>0))sc+=65-back*2;
@@ -1229,7 +1278,7 @@ function KARDS(DATA){
         if(sc>0&&(!best||sc>best.sc))best={kind:'unit',uid:uid,sc:sc};
       });
       if(tg.hq){
-        var q=hitPow(st,u,null).pow;
+        var q=hitPow(st,u,null,true).pow;
         var hqsc=q*5+(foe.hq.hp<=8?45:24);
         if(!best||hqsc>best.sc)best={kind:'hq',sc:hqsc};
       }
@@ -1307,7 +1356,67 @@ function KARDS(DATA){
   }
   function hasKwText(c,k){return ((c.abilStr||'').toLowerCase().indexOf(k.toLowerCase())>=0);}
 
+  // The cost buckets are 0–2, 3–4 and 5+. Count retained cards first.
+  function suggestDeck(nation,style,keep=[],random=Math.random){
+    const plan={
+      rush:{curve:[22,13,3],units:30,ground:21},
+      balanced:{curve:[15,16,7],units:27,ground:17},
+      control:{curve:[11,16,11],units:25,ground:14}
+    }[style];
+    const result=keep.slice(), limit=DECKS[nation].length;
+    const band=c=>c.cost<=2?0:c.cost<=4?1:2;
+    const ground=c=>c.type==='Infantry'||c.type==='Tank';
+    const counts=new Map(), curve=[0,0,0];
+    let units=0, frontline=0, answers=0, draw=0;
+    const options=new Map();
+    for(const [name,c] of Object.entries(CARDS)){
+      if(c.faction!==nation)continue;
+      const effects=(c.eff?.effects||[]).map(e=>e.k);
+      const unit=isUnitCard(c), kw=c.kws||{};
+      const answer=effects.some(e=>/^(dmg(?!Hq)|destroy|pin|returnHand)/.test(e));
+      const supply=effects.some(e=>e==='draw'||e==='addCard');
+      let score=unit?((c.atk+c.hp*.8)/(c.cost+1)-.18*c.op):(effects.length ? .8 : -4);
+      if(style==='rush')score+=(kw.Blitz?3:0)+(kw.Fury?1:0)+(effects.includes('dmgHq')?2:0)+(unit?c.atk/(1+c.cost):0);
+      if(style==='control')score+=(kw.Guard?2:0)+(answer?1.4:0)+(c.type==='Artillery'?1:0)+(kw.HeavyArmor?1:0);
+      if(style==='balanced')score+=(kw.Guard||kw.Blitz?1:0)+(supply ? .9 : 0);
+      options.set(name,{unit,answer,supply,score,ground:ground(c),band:band(c),max:c.rarity==='Elite'?1:2});
+    }
+    function count(n){
+      const o=options.get(n);
+      curve[o.band]++;units+=+o.unit;frontline+=+o.ground;answers+=+o.answer;draw+=+o.supply;
+      counts.set(n,(counts.get(n)||0)+1);
+    }
+    result.forEach(count);
+    while(result.length<limit){
+      const left=limit-result.length;
+      let best, high=-Infinity;
+      for(const [n,o] of options){
+        const used=counts.get(n)||0;
+        if(used>=o.max||(!o.unit&&o.score<0))continue;
+        const gap=plan.curve[o.band]-curve[o.band];
+        let value=o.score+random()*1.55-used*1.6+gap*.25;
+        if(gap<=0)value-=14;
+        if(o.unit?units>=plan.units:result.length-units>=limit-plan.units)value-=10;
+        if(frontline<plan.ground&&o.ground)value+=frontline+left<=plan.ground?10:1.25;
+        if(answers<(style==='control'?8:4)&&o.answer)value+=2;
+        if(draw<2&&o.supply)value+=1.6;
+        if(value>high){best=n;high=value;}
+      }
+      if(!best)throw new Error('卡池不足');
+      result.push(best);count(best);
+    }
+    return result;
+  }
+
+  function supported(c){return !!c&&(isUnitCard(c)||!!primaryOrderEffect(c));}
+  function validDeck(nation,deck,allowLegacy=false){
+    return typeof nation==='string' && Object.hasOwn(DECKS,nation) &&
+      Array.isArray(deck) && deck.length===DECKS[nation].length &&
+      Array.from(deck).every(n=>typeof n==='string' && Object.hasOwn(CARDS,n) && CARDS[n].faction===nation && (allowLegacy||supported(CARDS[n])));
+  }
+
   var api={
+    supported:supported,validDeck:validDeck,suggestDeck:suggestDeck,
     newGame:newGame,playCard:playCard,moveUnit:moveUnit,attack:attack,endTurn:endTurn,
     startTurn:startTurn,aiTurn:aiTurn,aiStep:aiStep,legalPlays:legalPlays,legalMoves:legalMoves,legalAttacks:legalAttacks,
     unitsOf:unitsOf,allUnits:allUnits,findUnit:findUnit,attackTargetsFor:attackTargetsFor,

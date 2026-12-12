@@ -70,6 +70,7 @@ function tipHTML(name,unitObj){
       return '<span class="tkw">'+esc((z.n||k)+extra)+(z.d?'：'+esc(z.d):'')+'</span>';
     }).join('')+'</div>';
   }
+  if(!ENG.supported(c))h+='<div class="tsp">此指令尚未实现，仅供图鉴查看。</div>';
   if(c.sp)h+='<div class="tsp">'+esc(c.sp)+'</div>';
   return h;
 }
@@ -180,7 +181,7 @@ function showEmotePop(name,text){
   if(AUD)AUD.sfxOrder();
   var d=document.createElement('div');
   d.className='emote-pop';
-  d.textContent='📻 '+name+'：「'+text+'」';
+  d.textContent=''+name+'：「'+text+'」';
   document.body.appendChild(d);
   setTimeout(function(){d.remove();},2250);
 }
@@ -208,7 +209,7 @@ function processEvents(extEvs){
   var me=ME();
   if(AUD){
     var minHp=Math.min(st.players[0].hq.hp,st.players[1].hq.hp);
-    var tVal=(minHp<=8?0.9:(minHp<=14?0.5:0.15))+(st.front.length>=3?0.15:0);
+    var tVal=(minHp<=8?0.9:(minHp<=14?0.5:0.15))+(st.front.filter(Boolean).length>=3?0.15:0);
     AUD.setTension(tVal);
   }
   evs.forEach(function(ev){
@@ -229,6 +230,7 @@ function processEvents(extEvs){
         if(isMe&&AUD)AUD.sfxCardDraw();
         break;
       case 'deploy':
+        landUnit(ev,isMe);
         if(AUD){
           AUD.sfxDeploy(ev.unitType);
           if(isMe)AUD.voAction('deploy',nat,ev.unitType,false);
@@ -236,6 +238,7 @@ function processEvents(extEvs){
         if(!isMe)showSpotlight('敌方部署单位',ev.card);
         break;
       case 'move':
+        landUnit(ev,isMe);
         if(AUD){
           AUD.sfxMove(ev.unitType);
           if(isMe)AUD.voAction(ev.captured?'front_captured':'move',nat,ev.unitType,false);
@@ -333,7 +336,7 @@ function detectLanServer(){
   if(location.protocol!=='http:'&&location.protocol!=='https:'){
     G.lan.available=false;
     bar.className='lan-url-bar offline';
-    bar.innerHTML='<span>⚠️ 当前以本地文件打开，无法联机。请双击目录中的 <b>开始KARDS联机.command</b> 自动启动服务端并打开网页！</span>';
+    bar.innerHTML='<span>当前以本地文件打开，无法联机。请双击目录中的 <b>开始KARDS联机.command</b> 自动启动服务端并打开网页！</span>';
     return;
   }
   apiFetch('/api/info').then(function(info){
@@ -351,7 +354,7 @@ function detectLanServer(){
   }).catch(function(){
     G.lan.available=false;
     bar.className='lan-url-bar offline';
-    bar.innerHTML='<span>⚠️ 未检测到联机服务端。请双击 <b>开始KARDS联机.command</b> 启动局域网服务器。</span>';
+    bar.innerHTML='<span>未检测到联机服务端。请双击 <b>开始KARDS联机.command</b> 启动局域网服务器。</span>';
   });
 }
 
@@ -387,12 +390,18 @@ function getNickname(){
   return v;
 }
 
+function checkDeck(id){
+  if(ENG.validDeck(id,selectedDeck(id)))return true;
+  $('deckPreview').click();
+  return false;
+}
 function createLanRoom(){
+  if(!checkDeck(G.myNation))return;
   if(!G.lan.available){toast('请先通过「开始KARDS联机.command」启动服务端');return;}
   if(AUD){AUD.unlock();AUD.sfxSelect();}
   apiFetch('/api/room/create',{
     method:'POST',
-    body:JSON.stringify({nation:G.myNation,name:getNickname()})
+    body:JSON.stringify({nation:G.myNation,deck:selectedDeck(G.myNation),name:getNickname()})
   }).then(function(res){
     if(!res.ok){toast(res);return;}
     G.mode='lan';G.mySide=res.side;G.lan.code=res.code;G.lan.token=res.token;
@@ -407,13 +416,14 @@ function createLanRoom(){
 }
 
 function joinLanRoom(code){
+  if(!checkDeck(G.myNation))return;
   if(!G.lan.available){toast('请先通过「开始KARDS联机.command」启动服务端');return;}
   code=String(code||'').trim().toUpperCase();
   if(!code){toast('请输入 4 位房间号');return;}
   if(AUD){AUD.unlock();AUD.sfxSelect();}
   apiFetch('/api/room/join',{
     method:'POST',
-    body:JSON.stringify({code:code,nation:G.myNation,name:getNickname()})
+    body:JSON.stringify({code:code,nation:G.myNation,deck:selectedDeck(G.myNation),name:getNickname()})
   }).then(function(res){
     if(!res.ok){toast(res);return;}
     G.mode='lan';G.mySide=res.side;G.lan.code=res.code;G.lan.token=res.token;
@@ -466,12 +476,15 @@ function closeLanStream(){
 
 function enterLanBattle(st,evs){
   if(AUD){AUD.unlock();AUD.startBgm('battle');}
+  if($('review').open)$('review').close();
+  if($('builder').open)$('builder').close();
   G.st=st;G.sel=null;G.busy=false;clearArrow();
   $('menu').hidden=true;$('battle').hidden=false;$('overlay').hidden=true;$('logpanel').hidden=true;
   $('lanWaitView').hidden=true;$('lanLobbyView').hidden=false;
   $('tbLan').hidden=false;$('btnEmote').hidden=false;
   updateLanBadge();
   renderAll();
+  dealOpeningHand();
   processEvents(evs||[]);
 }
 
@@ -504,6 +517,7 @@ function leaveLanRoom(){
 
 // ================= GAME LIFECYCLE (SINGLE PLAYER) =================
 function startGame(faction){
+  if(!checkDeck(faction))return;
   G.mode='single';G.mySide=0;
   if(AUD){AUD.unlock();AUD.startBgm('battle');}
   var pickEnemy=$('selEnemyNation')?$('selEnemyNation').value:'random';
@@ -514,13 +528,14 @@ function startGame(faction){
     seed:(Date.now()^(Math.random()*1e9))>>>0,
     first:first,
     difficulty:G.difficulty,
-    a:{nation:faction,deck:KARDS_DATA.decks[faction],name:'你 ('+(FTZH[faction]||faction)+')'},
+    a:{nation:faction,deck:selectedDeck(faction),name:'你 ('+(FTZH[faction]||faction)+')'},
     b:{nation:ai,deck:KARDS_DATA.decks[ai],name:'敌军 ('+(FTZH[ai]||ai)+')'}
   });
   G.sel=null;G.busy=false;clearArrow();
   $('menu').hidden=true;$('battle').hidden=false;$('overlay').hidden=true;$('logpanel').hidden=true;
   $('tbLan').hidden=true;$('btnEmote').hidden=true;
   renderAll();
+  dealOpeningHand();
   processEvents();
   if(first===1)aiLoop();
 }
@@ -673,7 +688,7 @@ function fitHandCards(){
   var avail=Math.max(240,hz.clientWidth-12);
   var gap=n>=7?4:(n>=6?6:10);
   var maxW=Math.floor((avail-gap*(n-1))/n);
-  var cw=Math.max(68,Math.min(132,maxW));
+  var cw=Math.max(68,Math.min(132,Math.floor(innerHeight*.16),maxW));
   var ch=Math.round(cw*1.39);
   hz.style.setProperty('--card-w',cw+'px');
   hz.style.setProperty('--card-h',ch+'px');
@@ -691,6 +706,7 @@ function renderHand(){
     var playable=isMyTurn&&afford;
     var isSel=(G.sel&&(G.sel.type==='hand'||G.sel.type==='deployTarget')&&G.sel.idx===idx);
     var d=document.createElement('div');
+    d.style.setProperty('--fan',(idx-(p.hand.length-1)/2)*1.45+'deg');
     d.className='hcard'+(afford?(playable?' playable':''):' noafford')+(isSel?' sel':'');
     d.style.setProperty('--fcol',FCOLOR[c.faction]||'var(--brass)');
     var img=imgURL(h.card);
@@ -738,9 +754,9 @@ function renderAll(){
   var tbFront=$('tbFront'),fw=$('frontWrap');
   fw.classList.remove('own-mine','own-enemy');
   tbFront.classList.remove('mine','enemy');
-  if(fo===me){tbFront.textContent='🚩 我军控制前线';tbFront.classList.add('mine');fw.classList.add('own-mine');}
-  else if(fo===op){tbFront.textContent='⚠️ 敌军控制前线';tbFront.classList.add('enemy');fw.classList.add('own-enemy');}
-  else{tbFront.textContent='⚔️ 前线无人占领';}
+  if(fo===me){tbFront.textContent='我军控制前线';tbFront.classList.add('mine');fw.classList.add('own-mine');}
+  else if(fo===op){tbFront.textContent='敌军控制前线';tbFront.classList.add('enemy');fw.classList.add('own-enemy');}
+  else{tbFront.textContent='前线无人占领';}
 
   renderHQ($('ehq'),op);renderHQ($('mhq'),me);
   renderLineAt($('lineEnemySup'),st.players[op].sup,4,false);
@@ -931,14 +947,14 @@ function applySel(){
       var pt3=centerOfEl(d);
       if(pt3&&(canMv||hasAtk))G.arrowOrigin={x:pt3.x,y:pt3.y,mode:(hasAtk?'atk':'move')};
       var qActs=[];
-      if(canMv)qActs.push({label:'🚩 推进前线',fn:function(){doMoveUnit(u.uid);}});
+      if(canMv)qActs.push({label:'推进前线',fn:function(){doMoveUnit(u.uid);}});
       if(hasCr&&t.hq)qActs.push({label:'🎯 攻击敌方总部',fn:function(){doAttack(u.uid,{kind:'hq'});}});
       if(!hasCr&&(t.units.length||t.hq||u.line==='sup')){
-        setGuide('⚠️ 【'+zhN(u.card)+'】行动需要 '+oc+' 点指挥点，当前仅有 '+st.players[me].credits+' 点');
+        setGuide('【'+zhN(u.card)+'】行动需要 '+oc+' 点指挥点，当前仅有 '+st.players[me].credits+' 点');
       }else if(canMv&&hasAtk){
-        setGuide('⚔️ 【'+zhN(u.card)+'】可推进前线或攻击敌方目标 · 行动费 '+oc,qActs);
+        setGuide('【'+zhN(u.card)+'】可推进前线或攻击敌方目标 · 行动费 '+oc,qActs);
       }else if(canMv){
-        setGuide('🚩 【'+zhN(u.card)+'】可推进前线 · 行动费 '+oc,qActs);
+        setGuide('【'+zhN(u.card)+'】可推进前线 · 行动费 '+oc,qActs);
       }else if(hasAtk){
         setGuide('🎯 【'+zhN(u.card)+'】点击红框目标发动攻击 · 行动费 '+oc,qActs);
       }else if(u.pinnedT>0){
@@ -1147,8 +1163,10 @@ function ehqClick(){
 }
 
 function aiLoop(){
+  var match=G.st;
   G.busy=true;renderAll();
   var step=function(){
+    if(G.st!==match)return;
     var st=G.st;
     if(!st||st.over){G.busy=false;renderAll();return;}
     if(st.active!==1){G.busy=false;renderAll();return;}
@@ -1159,6 +1177,7 @@ function aiLoop(){
     if(acted)setTimeout(step,680);
     else{
       setTimeout(function(){
+        if(G.st!==match)return;
         if(!G.st||G.st.over){G.busy=false;renderAll();return;}
         ENG.endTurn(G.st);
         G.busy=false;
@@ -1194,8 +1213,9 @@ function showOver(){
 
 function showEmoteModal(){
   var lines=['打得漂亮！','准备迎接炮火洗礼！','稳住阵线，寸土不让！','这一步很精妙！','好局，承让了！','请快些下达指令，指挥官！'];
+  $('modalBody').scrollTop=0;
   $('modalBody').innerHTML=
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>📻 战地电台短语</h2><button class="tbtn" id="eClose">关闭</button></div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>战地电台短语</h2><button class="tbtn" id="eClose">关闭</button></div>'+
     '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">'+
     lines.map(function(t){return '<button class="mbtn em-btn" style="text-align:left;padding:12px 14px">'+esc(t)+'</button>';}).join('')+
     '</div>';
@@ -1210,13 +1230,15 @@ function showEmoteModal(){
 }
 
 function showRules(){
+  $('modalBody').scrollTop=0;
   $('modalBody').innerHTML=
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>📖 KARDS 战术手册</h2><button class="tbtn" id="rClose">关闭</button></div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>KARDS 战术手册</h2><button class="tbtn" id="rClose">关闭</button></div>'+
     '<div style="font-size:13px;line-height:1.85;color:var(--ink2)">'+
     '<p><b style="color:var(--brass2)">操作方式</b>：支持<b>点击操作</b>与<b>拖拽操作</b>！拖拽或点击手牌部署至支援线（双击单位牌可一键部署）；选中己方亮绿框单位后，点击/拖向前线推进，或点击/拖向红框敌军与敌方总部发动攻击。右键或 ESC 取消选择；空格/回车结束回合；M 静音；L 战报。</p>'+
     '<p><b style="color:var(--brass2)">局域网联机</b>：双击目录里的「开始KARDS联机.command」自动启动服务端并打开网页，同一 Wi-Fi 的朋友打开页面显示的局域网网址或邀请链接即可立即对战！关闭所有网页 5 秒后服务端会自动退出。</p>'+
     '<p><b style="color:var(--brass2)">基本规则</b>：每方 38 张卡组 + 20 HP 总部。指挥点每回合 +1（上限 12）并补满；打牌、移动、攻击均需消耗指挥点。手牌上限 9 张，牌库抽空将受到递增疲劳伤害。</p>'+
     '<p><b style="color:var(--brass2)">三大战线</b>：敌方支援线（4格）↔ 共享前线（5格）↔ 我方支援线（4格）。前线同一时刻仅能由一方控制。地面单位在支援线只能攻击前线，推进至前线后可攻击敌方支援线与总部；火炮与轰炸机可无视站位远程打击任意区域且通常不受反击（轰炸机遭遇战斗机除外）。</p>'+
+    '<p><b style="color:var(--brass2)">交战结算</b>：普通单位同时造成伤害，即使阵亡也能反击。伏击先结算防守方伤害，若攻击者阵亡则无法还击。免反击的攻击不触发伏击。护甲完全抵消伤害时，动员保留。</p>'+
     '<p><b style="color:var(--brass2)">兵种行动</b>：步兵每回合移动或攻击 1 次；坦克每回合可移动 + 攻击各 1 次；狂怒单位每回合可行动 2 次。新部署单位需休整 1 回合（具有闪击除外）。</p>'+
     '</div>';
   $('rClose').onclick=function(){$('modal').hidden=true;};
@@ -1225,8 +1247,9 @@ function showRules(){
 
 function showAudioModal(){
   var c=AUD?AUD.cfg:{muted:false,master:0.85,bgm:0.42,sfx:0.8,vo:0.9,voMode:'hybrid'};
+  $('modalBody').scrollTop=0;
   $('modalBody').innerHTML=
-    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>🔊 战地音频与配音设置</h2><button class="tbtn" id="aClose">关闭</button></div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>战地音频与配音设置</h2><button class="tbtn" id="aClose">关闭</button></div>'+
     '<div class="mixer-row"><label>主音量</label><input type="range" id="volMaster" min="0" max="1" step="0.02" value="'+c.master+'"><span id="valMaster">'+Math.round(c.master*100)+'%</span></div>'+
     '<div class="mixer-row"><label>背景音乐 (BGM)</label><input type="range" id="volBgm" min="0" max="1" step="0.02" value="'+c.bgm+'"><span id="valBgm">'+Math.round(c.bgm*100)+'%</span></div>'+
     '<div class="mixer-row"><label>战斗音效 (SFX)</label><input type="range" id="volSfx" min="0" max="1" step="0.02" value="'+c.sfx+'"><span id="valSfx">'+Math.round(c.sfx*100)+'%</span></div>'+
@@ -1238,7 +1261,7 @@ function showAudioModal(){
       '<option value="off"'+(c.voMode==='off'?' selected':'')+'>关闭配音</option>'+
     '</select></div>'+
     '<div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end">'+
-      '<button class="tbtn" id="btnTestSfx">试听炮击音效</button>'+
+      '<button class="tbtn" id="mixMute">'+(c.muted?'恢复声音':'全部静音')+'</button><button class="tbtn" id="btnTestSfx">试听炮击音效</button>'+
       '<button class="tbtn" id="btnTestVo">试听电台配音</button>'+
     '</div>';
   $('aClose').onclick=function(){$('modal').hidden=true;};
@@ -1250,6 +1273,7 @@ function showAudioModal(){
     };
   });
   $('selVoMode').onchange=function(e){if(AUD)AUD.setVoMode(e.target.value);};
+  $('mixMute').onclick=function(){if(AUD){this.textContent=AUD.toggleMute()?'恢复声音':'全部静音';syncMuteBtn();}};
   $('btnTestSfx').onclick=function(){if(AUD){AUD.unlock();AUD.sfxAttack('Tank');}};
   $('btnTestVo').onclick=function(){if(AUD){AUD.unlock();AUD.voAction('attack',G.myNation,'Tank',true);}};
   $('modal').hidden=false;
@@ -1257,8 +1281,8 @@ function showAudioModal(){
 
 var galState={faction:'',type:'',q:''};
 function showGallery(){
-  var names=Object.keys(KARDS_DATA.cards);
-  var html='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>🃏 卡牌图鉴 · '+names.length+' 张</h2><button class="tbtn" id="gClose">关闭</button></div>'+
+
+  var html='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>卡牌图鉴</h2><button class="tbtn" id="gClose">关闭</button></div>'+
     '<div class="gfilters">'+
     '<input class="gsearch" id="gSearch" placeholder="搜索卡名/能力/关键词..." value="'+esc(galState.q)+'">'+
     '<button class="tbtn gf'+(galState.faction===''?' active':'')+'" data-f="">全部阵营</button>';
@@ -1269,7 +1293,8 @@ function showGallery(){
   [['','全部类型'],['Infantry','步兵'],['Tank','坦克'],['Artillery','火炮'],['Fighter','战斗机'],['Bomber','轰炸机'],['Order','指令'],['Countermeasure','反制']].forEach(function(t){
     html+='<button class="tbtn gt'+(galState.type===t[0]?' active':'')+'" data-t="'+t[0]+'">'+t[1]+'</button>';
   });
-  html+='</div><div id="ggrid"></div>';
+  html+='</div><div id="galleryTotal"></div><div id="ggrid"></div>';
+  $('modalBody').scrollTop=0;
   $('modalBody').innerHTML=html;
   $('gClose').onclick=function(){$('modal').hidden=true;};
   $('gSearch').oninput=function(e){galState.q=e.target.value.trim().toLowerCase();drawGallery();};
@@ -1302,7 +1327,7 @@ function drawGallery(){
       if(hay.indexOf(galState.q)<0)return;
     }
     count++;
-    var d=document.createElement('div');d.className='gcard';
+    var d=document.createElement('div');d.className='gcard';d.style.contentVisibility='auto';d.style.containIntrinsicSize='auto 156px';
     var img=imgURL(n);
     d.innerHTML='<div class="gimg" style="'+(img?'background-image:url(\''+img+'\')':'background:linear-gradient(160deg,#33401f,#191f10)')+'"></div>'+
       '<div class="gn">'+esc(zhN(n))+'</div>'+
@@ -1310,15 +1335,18 @@ function drawGallery(){
     bindTip(d,n,null);
     g.appendChild(d);
   });
+  $('galleryTotal').textContent=count+' 张';
   if(!count)g.innerHTML='<div style="color:var(--ink2);padding:20px">未找到符合条件的卡牌</div>';
 }
 
 function syncMuteBtn(){
   var bm=$('btnMute');if(!bm||!AUD)return;
-  bm.textContent=AUD.cfg.muted?'🔇':'🔊';
+  bm.textContent=AUD.cfg.muted?'恢复声音':'静音';
+  if($('mixMute'))$('mixMute').textContent=AUD.cfg.muted?'恢复声音':'全部静音';
 }
 
 function switchMenuTab(isLan){
+  $('menu').classList.toggle('online',isLan);
   $('tabSingle').classList.toggle('active',!isLan);
   $('tabLan').classList.toggle('active',isLan);
   $('singleSetup').hidden=isLan;
@@ -1332,6 +1360,235 @@ function switchMenuTab(isLan){
   }
 }
 
+// Keep the inspection order separate from the shuffled match.
+const localDecks=new Map();
+function deckKey(id){return 'kards.deck.v1.'+id;}
+function selectedDeck(id){
+  if(!localDecks.has(id)){
+    try{
+      const saved=JSON.parse(localStorage.getItem(deckKey(id)));
+      if(ENG.validDeck(id,saved,true))localDecks.set(id,saved);
+    }catch(e){ /* Storage is optional for local play. */ }
+  }
+  return localDecks.get(id)||KARDS_DATA.decks[id];
+}
+
+function mountBuilder(inspect,refresh){
+  const dialog=$('builder'), cards=KARDS_DATA.cards, pool=$('supply'), list=$('deckList');
+  const query=$('deckQuery'), type=$('deckType');
+  let id, draft, available, limit, history, outgoing, incoming;
+  const sort=(a,b)=>cards[a].cost-cards[b].cost||zhN(a).localeCompare(zhN(b),'zh');
+  const kind=n=>cards[n].type.replace(/^Countermeasures$/,'Countermeasure');
+  const tally=n=>draft.filter(v=>v===n).length;
+  const dirty=()=>JSON.stringify(draft)!==JSON.stringify(selectedDeck(id));
+  function renderPool(){
+    const q=query.value.trim().toLowerCase();
+    pool.innerHTML=available.map((n,i)=>{
+      const c=cards[n];
+      if(type.value&&kind(n)!==type.value)return '';
+      if(q&&![n,zhN(n),c.sp,c.abilStr].join(' ').toLowerCase().includes(q))return '';
+      const stats=ENG.isUnitCard(c)?' · '+c.atk+'/'+c.hp:'';
+      const keywords=kwList(c).map(k=>(KWZH[k]||{}).n||k).join(' · ');
+      return '<button data-i="'+i+'"><span class="poolArt"><img loading="lazy" src="'+imgURL(n)+'" alt=""><b>'+c.cost+'</b><i></i></span>'+
+        '<strong>'+esc(zhN(n))+'</strong><small>'+esc(TYPZH[kind(n)]||kind(n))+stats+'</small>'+
+        '<span class="traits">'+esc([keywords,c.sp].filter(Boolean).join('　'))+'</span></button>';
+    }).join('')||'<p>没有符合条件的卡牌</p>';
+    pool.scrollTop=0;
+    updatePool();
+  }
+  function updatePool(){
+    pool.querySelectorAll('button').forEach(btn=>{
+      const n=available[btn.dataset.i], count=tally(n);
+      btn.querySelector('i').textContent=!ENG.supported(cards[n])?'尚未实现':count?'×'+count:'+';
+      btn.classList.toggle('picked',incoming===n);
+      btn.disabled=outgoing===n||!ENG.supported(cards[n]);
+    });
+  }
+  function draw(message){
+    const full=draft.length===limit;
+    $('fillDeck').disabled=full;
+    $('emptyDeck').disabled=!draft.length;
+    const costs=draft.map(n=>cards[n].cost);
+    const low=costs.filter(c=>c<=2).length, high=costs.filter(c=>c>=5).length;
+    const units=draft.filter(n=>ENG.isUnitCard(cards[n])).length;
+    $('mix').textContent='单位 '+units+'　战术 '+(draft.length-units)+'　│　0–2费 '+low+'　3–4费 '+(draft.length-low-high)+'　5费以上 '+high;
+    $('deckSize').textContent=draft.length+' / '+limit;
+    const missing=draft.find(n=>!ENG.supported(cards[n]));
+    $('saveDeck').disabled=!!missing||!full||!!outgoing||!!incoming;
+    $('undoDeck').disabled=!history.length;
+    $('inspectDraft').disabled=!draft.length;
+    $('abortSwap').hidden=!outgoing&&!incoming;
+    const hint=outgoing?'从卡池选一张，换下「'+zhN(outgoing)+'」':
+      incoming?'在出战卡组点「换」，换入「'+zhN(incoming)+'」':
+      missing?'请替换尚未实现的指令「'+zhN(missing)+'」，再保存出战。':
+      full?'点击卡组中的「换」再选新卡，或点「−」移除一张。':'点击卡池添加，还差 '+(limit-draft.length)+' 张。';
+    $('deckHint').textContent=message?message+'　'+hint:hint;
+    list.innerHTML=[...new Set(draft)].sort(sort).map(n=>{
+      const active=n===outgoing;
+      return '<div data-i="'+available.indexOf(n)+'" class="'+(active?'picked':'')+'"><b>'+cards[n].cost+'</b><span>'+esc(zhN(n))+'</span><small>×'+tally(n)+'</small>'+
+        '<button data-act="swap" '+(incoming===n?'disabled':'')+'>'+(active?'取消':'换')+'</button>'+
+        '<button data-act="remove" aria-label="移除一张'+esc(zhN(n)).replace(/"/g,'&quot;')+'">−</button></div>';
+    }).join('')||'<p>从卡池选择第一张牌</p>';
+    updatePool();
+  }
+  function cancel(){outgoing=incoming=null;draw();}
+  function commit(next,msg){
+    history.push(draft);draft=next;
+    outgoing=incoming=null;
+    draw(msg);
+    if(AUD)AUD.sfxCardDraw();
+  }
+  function replace(oldName,newName){
+    const next=draft.slice();
+    next[next.indexOf(oldName)]=newName;
+    commit(next,zhN(oldName)+' → '+zhN(newName));
+  }
+  pool.onclick=e=>{
+    const btn=e.target.closest('button');if(!btn)return;
+    const n=available[btn.dataset.i];
+    if(outgoing)return replace(outgoing,n);
+    if(draft.length<limit)return commit([...draft,n],'已添加 '+zhN(n));
+    incoming=incoming===n?null:n;draw();
+  };
+  list.onclick=e=>{
+    const btn=e.target.closest('button');if(!btn)return;
+    const n=available[btn.parentNode.dataset.i];
+    if(btn.dataset.act==='remove'){
+      const next=draft.slice();next.splice(next.indexOf(n),1);
+      return commit(next,'已移除 '+zhN(n));
+    }
+    if(incoming)return replace(n,incoming);
+    outgoing=outgoing===n?null:n;draw();
+  };
+  function suggest(fill){
+    const style=$('plan').value;
+    const why={rush:'低费优先，侧重闪击和进攻',balanced:'兼顾前线单位、补牌与解场',control:'优先守护、解场与后期单位'};
+    const result=ENG.suggestDeck(id,style,fill?draft:[]);
+    commit(result,(fill?'已补 '+(limit-draft.length)+' 张':'已生成整套')+' · '+why[style]+'。');
+    list.scrollTop=0;
+  }
+  $('generateDeck').onclick=()=>suggest(false);
+  $('fillDeck').onclick=()=>suggest(true);
+  $('emptyDeck').onclick=()=>commit([],'已清空草稿。');
+  $('abortSwap').onclick=cancel;
+  $('resetDeck').onclick=()=>commit(KARDS_DATA.decks[id].slice(),'已载入预组，保存后生效。');
+  $('undoDeck').onclick=()=>{if(history.length){draft=history.pop();cancel();}};
+  $('inspectDraft').onclick=()=>inspect(draft);
+  $('saveDeck').onclick=()=>{
+    if(!ENG.validDeck(id,draft)||incoming||outgoing)return;
+    localDecks.set(id,draft.slice());
+    let msg='已保存，下一局使用这套卡组';
+    try{localStorage.setItem(deckKey(id),JSON.stringify(draft));}
+    catch(e){msg='浏览器无法保存，本次打开期间生效';}
+    dialog.close();refresh();toast(msg,true);
+  };
+  $('leaveBuild').onclick=()=>{
+    if(!dirty()||confirm('放弃这次未保存的组卡修改？'))dialog.close();
+  };
+  dialog.oncancel=e=>{e.preventDefault();if(incoming||outgoing)cancel();else $('leaveBuild').onclick();};
+  query.oninput=type.onchange=renderPool;
+  return f=>{
+    id=f.id;draft=selectedDeck(id).slice();limit=KARDS_DATA.decks[id].length;
+    history=[];outgoing=incoming=null;
+    available=Object.keys(cards).filter(n=>cards[n].faction===id).sort(sort);
+    $('buildTitle').textContent=f.zh+' · 我的卡组';
+    query.value='';
+    type.innerHTML='<option value="">全部类型</option>'+[...new Set(available.map(kind))].map(k=>'<option value="'+k+'">'+esc(TYPZH[k]||k)+'</option>').join('');
+    dialog.showModal();renderPool();draw();list.scrollTop=0;
+  };
+}
+
+function mountReview(menu){
+  const dialog=$('review'), preview=$('deckPreview'), rack=$('rack');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  let names=[], deck, faction, index=0, origin=null;
+  function face(name){
+    const c=KARDS_DATA.cards[name];
+    const stats=ENG.isUnitCard(c)?c.atk+' / '+c.hp:TYPZH[c.type]||c.type;
+    return '<span class="foil" style="--band:'+faction.color+'"><span class="painting">'+artImgHTML(imgURL(name))+'</span>'+
+      '<b>'+c.cost+'</b><em>'+faction.emblem+'</em><strong>'+esc(zhN(name))+'</strong><small>'+esc(stats)+'</small></span>';
+  }
+  function turn(step){
+    index=(index+step+names.length)%names.length;
+    const name=names[index];
+    rack.innerHTML=[-1,0,1].map(offset=>{
+      const n=names[(index+offset+names.length)%names.length];
+      return '<button class="exhibit" data-step="'+(offset||1)+'" aria-label="'+(offset<0?'上一张':'下一张')+'">'+face(n)+'</button>';
+    }).join('');
+    $('reviewCount').textContent=faction.zh+'   /   '+(index+1)+' · '+names.length+' 种     ×'+deck.filter(n=>n===name).length;
+    $('profile').innerHTML=tipHTML(name);
+    $('profile').scrollTop=0;
+    if(!reduced.matches && rack.animate){
+      Array.from(rack.children).forEach((el,i)=>{
+        const from=step?((i+step+3)%3):1;
+        const pose=getComputedStyle(rack.children[from]).transform;
+        el.animate([{transform:pose,opacity:step&&Math.abs(from-i)<2?1:0},{transform:getComputedStyle(el).transform,opacity:1}],{duration:430,easing:'cubic-bezier(.2,.78,.24,1)'});
+      });
+    }
+    if(AUD){AUD.unlock();AUD.sfxCardDraw();}
+  }
+  const edit=mountBuilder(cards=>{
+    deck=cards;names=[...new Set(deck)];index=0;dialog.showModal();turn(0);
+  },()=>refresh(faction,FACTIONS.indexOf(faction)));
+  preview.onclick=$('lanBuild').onclick=()=>edit(faction);
+  $('exitReview').onclick=()=>dialog.close();
+  $('priorCard').onclick=()=>turn(-1);
+  $('nextCard').onclick=()=>turn(1);
+  dialog.onkeydown=e=>{
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turn(e.key==='ArrowLeft'?-1:1);}
+  };
+  rack.onpointerdown=e=>{origin=e.clientX;};
+  rack.onpointercancel=()=>{origin=null;};
+  rack.onpointerup=e=>{
+    if(origin!==null&&Math.abs(e.clientX-origin)>38){
+      turn(e.clientX<origin?1:-1);origin=null;
+    }
+  };
+  rack.onclick=e=>{
+    const b=e.target.closest('button');
+    if(b&&(origin!==null||!e.detail))turn(Number(b.dataset.step));
+  };
+  function tilt(target,x,y){
+    if(reduced.matches)return;
+    target.style.setProperty('--yaw',x*18+'deg');
+    target.style.setProperty('--pitch',-y*15+'deg');
+    target.style.setProperty('--shine',50+x*95+'%');
+  }
+  for(const target of [preview,rack]){
+    target.onpointermove=e=>{
+      if(e.pointerType!=='mouse')return;
+      const r=target.getBoundingClientRect();
+      tilt(target,(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5);
+    };
+    target.onpointerleave=()=>tilt(target,0,0);
+  }
+  return refresh;
+  function refresh(f,i){
+    faction=f; deck=selectedDeck(f.id);
+    const lead=[3,8,0,0,1][i];
+    names=Array.from(new Set([deck[lead],...deck]));index=0;
+    preview.innerHTML='<span class="fan">'+[1,0,2].map(j=>face(names[j%names.length])).join('')+'</span><span>编辑卡组　·　'+deck.length+' 张</span>';
+    menu.style.setProperty('--accent',['#ffb563','#ff8256','#accfff','#ffcd83','#ff8152'][i]);
+  };
+}
+
+function dealOpeningHand(){
+  // Animate the initial nodes only. Selection redraws the hand immediately.
+  Array.from($('handzone').children).forEach((el,i)=>{
+    el.style.setProperty('--deal',i*60+'ms');
+    el.classList.add('dealing');
+    el.addEventListener('animationend',()=>el.classList.remove('dealing'),{once:true});
+  });
+}
+
+function landUnit(ev,isMe){
+  const el=document.querySelector('.unit[data-uid="'+ev.uid+'"]');
+  if(!el||!el.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const dy=(isMe?1:-1)*(ev.kind==='move'?115:58);
+  el.animate([{transform:'perspective(600px) translateY('+dy+'%) rotateX(36deg) scale(1.13)',opacity:.25},
+    {transform:'scale(.94)',opacity:1,offset:.72},{transform:'none'}],{duration:350,easing:'ease-out'});
+}
+
 function initUI(){
   initAliveHeartbeat();
 
@@ -1339,22 +1596,87 @@ function initUI(){
   try{savedNick=localStorage.getItem('kards_nick')||'';}catch(e){}
   if($('lanNick'))$('lanNick').value=savedNick||('指挥官'+Math.floor(10+Math.random()*89));
 
-  var box=$('factionBtns');
-  FACTIONS.forEach(function(f){
+  var box=$('factionBtns'),menu=$('menu'),scene=$('scenery'),current=-1;
+  const updateReview=mountReview(menu);
+  function choose(i){
+    i=(i+FACTIONS.length)%FACTIONS.length;
+    if(current===i)return;
+    current=i;
+    var f=FACTIONS[i];
+    G.myNation=f.id;
+    updateReview(f,i);
+    $('nation').textContent=f.zh;
+    $('english').textContent=f.en.toUpperCase();
+    $('doctrine').textContent=f.desc;
+    $('sceneNo').textContent='0'+(i+1);
+    Array.from(box.children).forEach(function(b,j){
+      b.classList.toggle('selected',j===i);
+      b.setAttribute('aria-pressed',j===i);
+      scene.children[j].classList.toggle('show',j===i);
+    });
+    document.body.dataset.scene=i;
+    if(menu.querySelector('.brief').animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      menu.querySelector('.brief').animate([{opacity:0,transform:'translateX(-16px)'},{opacity:1,transform:'none'}],450);
+  }
+  FACTIONS.forEach(function(f,i){
+    var layer=document.createElement('div');
+    layer.className='plate p'+i;
+    scene.appendChild(layer);
     var b=document.createElement('button');
-    b.className='fbtn'+(f.id===G.myNation?' selected':'');
-    b.style.setProperty('--fcol',f.color);
-    b.innerHTML='<div class="femblem" style="color:'+f.color+'">'+f.emblem+'</div><b>'+esc(f.zh)+'</b><span class="fen">'+esc(f.en)+'</span><div class="fdesc">'+esc(f.desc)+'</div>';
-    b.onclick=function(){
-      if(AUD){AUD.unlock();AUD.sfxSelect();AUD.startBgm('menu');}
-      G.myNation=f.id;
-      box.querySelectorAll('.fbtn').forEach(function(x){x.classList.remove('selected');});
-      b.classList.add('selected');
-    };
-    b.ondblclick=function(){if(!$('singleSetup').hidden){G.myNation=f.id;startGame(f.id);}};
+    b.className='fbtn';
+    b.innerHTML='<span aria-hidden="true">'+f.emblem+'</span>'+f.zh;
+    b.title=f.desc;
+    b.onclick=function(){choose(i);if(AUD)AUD.sfxSelect();};
+    b.ondblclick=function(){if(!$('singleSetup').hidden)startGame(f.id);};
     box.appendChild(b);
   });
-
+  choose(0);
+  let swipe=null;
+  menu.addEventListener('pointerdown',e=>{
+    swipe=e.pointerType==='touch'&&!e.target.closest('button,input,select,.lan-panel')?[e.clientX,e.clientY]:null;
+  });
+  menu.addEventListener('pointercancel',()=>{swipe=null;});
+  menu.addEventListener('pointerup',e=>{
+    if(!swipe)return;
+    const dx=e.clientX-swipe[0],dy=e.clientY-swipe[1];
+    swipe=null;
+    if(Math.abs(dx)>Math.max(45,Math.abs(dy)*1.5)){
+      choose(current+(dx<0?1:-1));
+      if(AUD)AUD.sfxSelect();
+    }
+  });
+  for(var j=0;j<44;j++){
+    var spark=document.createElement('i');
+    spark.style.cssText='left:'+Math.random()*99+'%;bottom:'+Math.random()*55+'%;animation-delay:-'+Math.random()*12+'s;animation-duration:'+(5+Math.random()*8)+'s';
+    if(j%3===0)spark.className='near';
+    scene.appendChild(spark);
+  }
+  $('previous').onclick=function(){choose(current-1);};
+  $('next').onclick=function(){choose(current+1);};
+  if(!document.fullscreenEnabled)$('expand').hidden=true;
+  $('expand').onclick=function(){
+    (document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(function(){});
+  };
+  function music(){if(!menu.hidden&&AUD){AUD.unlock();AUD.startBgm('menu');}}
+  menu.addEventListener('pointerdown',music);
+  menu.addEventListener('click',function(e){
+    if(e.target.closest('button:not(.fbtn):not(.dpill)')&&AUD)AUD.sfxSelect();
+  },true);
+  document.addEventListener('keydown',function(e){
+    if(menu.hidden||$('builder').open||$('review').open||!$('modal').hidden||e.target.matches('input,select'))return;
+    music();
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft')choose(current+(e.key==='ArrowRight'?1:-1));
+  });
+  var lastScroll=0;
+  menu.addEventListener('wheel',function(e){
+    if(menu.classList.contains('online')||menu.scrollHeight>menu.clientHeight||e.target.closest('select')||Math.abs(e.deltaY)<15||Date.now()-lastScroll<750)return;
+    lastScroll=Date.now();choose(current+Math.sign(e.deltaY));
+  },{passive:true});
+  menu.addEventListener('pointermove',function(e){
+    if(e.pointerType!=='mouse'||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    scene.style.setProperty('--drift',(0.5-e.clientX/innerWidth)*64+'px');
+    scene.style.transform='translate('+(0.5-e.clientX/innerWidth)*18+'px,'+(0.5-e.clientY/innerHeight)*12+'px)';
+  });
   $('tabSingle').onclick=function(){switchMenuTab(false);};
   $('tabLan').onclick=function(){switchMenuTab(true);};
   $('btnCreateRoom').onclick=createLanRoom;
@@ -1385,7 +1707,8 @@ function initUI(){
       lanAction({action:'surrender'});
     }
     if(G.mode==='lan')leaveLanRoom();
-    G.st=null;G.sel=null;clearArrow();
+    G.st=null;G.sel=null;G.busy=false;clearArrow();
+    $('turnBanner').hidden=$('cardSpotlight').hidden=$('tooltip').hidden=true;
     $('overlay').hidden=true;$('logpanel').hidden=true;$('battle').hidden=true;$('menu').hidden=false;
     if(AUD)AUD.startBgm('menu');
   };
@@ -1410,7 +1733,8 @@ function initUI(){
     if(G.sel){e.preventDefault();G.sel=null;if(G.st)renderAll();}
   });
   document.addEventListener('keydown',function(e){
-    if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'))return;
+    if($('builder').open||$('review').open)return;
+    if(e.key!=='Escape'&&e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'))return;
     if(e.key==='Escape'){G.sel=null;$('modal').hidden=true;if(G.st)renderAll();}
     else if(e.key==='m'||e.key==='M'){if(AUD){AUD.toggleMute();syncMuteBtn();}}
     else if(e.key==='l'||e.key==='L'){if(G.st){var lp=$('logpanel');lp.hidden=!lp.hidden;if(!lp.hidden)renderLog();}}
