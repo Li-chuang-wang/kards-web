@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: kards-web
+    runtime: node
+    plan: free
+    buildCommand: node build.js
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production

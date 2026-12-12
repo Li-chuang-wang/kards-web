@@ -1,0 +1,149 @@
+<div id="menu">
+  <div class="menu-bg-grid"></div>
+  <div class="menu-card">
+    <div class="menu-header">
+      <div class="menu-badge">1939 — 1945 · TACTICAL COMMAND</div>
+      <div class="title serif">KARDS</div>
+      <div class="sub">二战战术卡牌 · 指挥官重制版</div>
+    </div>
+
+    <div class="mode-tabs">
+      <button class="mtab active" id="tabSingle">🎖️ 单人战役 (vs AI)</button>
+      <button class="mtab" id="tabLan">🌐 局域网联机 (PvP)</button>
+    </div>
+
+    <div class="menu-sec-label">选择你的指挥阵营</div>
+    <div class="factions" id="factionBtns"></div>
+
+    <div class="setup-bar" id="singleSetup">
+      <div class="setup-group">
+        <label>敌方阵营</label>
+        <select id="selEnemyNation">
+          <option value="random">随机敌方阵营</option>
+          <option value="Germany">德国 · Germany</option>
+          <option value="Soviet Union">苏联 · Soviet Union</option>
+          <option value="Britain">英国 · Britain</option>
+          <option value="USA">美国 · USA</option>
+          <option value="Japan">日本 · Japan</option>
+        </select>
+      </div>
+      <div class="setup-group">
+        <label>AI 指挥难度</label>
+        <div class="diff-pills" id="diffPills">
+          <button class="dpill" data-d="easy">新兵</button>
+          <button class="dpill active" data-d="normal">老兵</button>
+          <button class="dpill" data-d="hard">将军</button>
+        </div>
+      </div>
+      <button class="launch-btn serif" id="btnStartBattle">开始战役</button>
+    </div>
+
+    <div class="lan-panel" id="lanSetup" hidden>
+      <div class="lan-url-bar" id="lanUrlBar">正在检测局域网联机服务...</div>
+      <div id="lanLobbyView">
+        <div class="lan-controls">
+          <div class="setup-group">
+            <label>指挥官代号</label>
+            <input type="text" id="lanNick" class="lan-input" maxlength="16" placeholder="输入昵称">
+          </div>
+          <button class="launch-btn serif" id="btnCreateRoom" style="padding:9px 22px;font-size:15px">创建联机房间</button>
+          <div class="setup-group">
+            <input type="text" id="lanJoinCode" class="lan-input code-input" maxlength="4" placeholder="房间号">
+            <button class="mbtn" id="btnJoinCode" style="border-color:var(--brass);color:var(--brass2)">加入房间</button>
+          </div>
+        </div>
+        <div class="lan-rooms-head">
+          <span>局域网在线房间</span>
+          <button class="tbtn" id="btnRefreshRooms">刷新列表</button>
+        </div>
+        <div class="lan-rooms-list" id="lanRoomsList"></div>
+      </div>
+      <div id="lanWaitView" hidden>
+        <div class="wait-box">
+          <div class="wait-title">等待对手加入战场...</div>
+          <div class="wait-code" id="waitRoomCode">----</div>
+          <div class="wait-link" id="waitInviteLink"></div>
+          <div style="display:flex;gap:10px;justify-content:center;margin-top:10px">
+            <button class="launch-btn" id="btnCopyInvite" style="padding:8px 18px;font-size:13px">📋 复制邀请链接</button>
+            <button class="mbtn" id="btnCancelRoom">取消等待</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mrow">
+      <button class="mbtn" id="btnRules">📖 规则说明</button>
+      <button class="mbtn" id="btnGallery">🃏 卡牌图鉴</button>
+      <button class="mbtn" id="btnAudioMenu">🔊 音乐与配音</button>
+    </div>
+  </div>
+</div>
+
+<div id="battle" hidden>
+  <div id="topbar">
+    <span class="brand serif">★ KARDS</span>
+    <span class="pill turn-pill" id="tbTurn"></span>
+    <span class="pill front-pill" id="tbFront">前线无人占领</span>
+    <span class="pill lan-pill" id="tbLan" hidden></span>
+    <span class="grow"></span>
+    <button class="tbtn" id="btnEmote" hidden>💬 电台</button>
+    <button class="tbtn" id="btnMute" title="静音/取消静音 (M)">🔊</button>
+    <button class="tbtn" id="btnAudio">音频</button>
+    <button class="tbtn" id="btnLog">战报 (L)</button>
+    <button class="tbtn" id="btnRules2">规则</button>
+    <button class="tbtn" id="btnGallery2">图鉴</button>
+    <button class="tbtn danger" id="btnMenu">撤退</button>
+  </div>
+
+  <div id="guideBar" hidden></div>
+
+  <div class="hqpanel enemy-hq" id="ehq"></div>
+
+  <div id="board">
+    <div class="line-wrap enemy-sup-wrap">
+      <div class="line-tag">敌方支援线</div>
+      <div class="line" id="lineEnemySup"></div>
+    </div>
+    <div class="line-wrap front-wrap" id="frontWrap">
+      <div class="line-tag front-tag" id="frontTag">前 线</div>
+      <div class="line" id="lineFront"></div>
+    </div>
+    <div class="line-wrap my-sup-wrap">
+      <div class="line-tag">我方支援线</div>
+      <div class="line" id="lineMySup"></div>
+    </div>
+  </div>
+
+  <div class="hqpanel my-hq" id="mhq"></div>
+
+  <div id="handDock">
+    <div id="handzone"></div>
+    <div id="turnCtl">
+      <button id="endTurnBtn" class="serif">结束回合</button>
+      <div class="turn-hint" id="turnHint">空格 / 回车 结束</div>
+    </div>
+  </div>
+</div>
+
+<svg id="arrowSvg" hidden>
+  <defs>
+    <marker id="arrowHeadAtk" markerWidth="10" markerHeight="10" refX="7" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#ef6b51"></polygon>
+    </marker>
+    <marker id="arrowHeadMove" markerWidth="10" markerHeight="10" refX="7" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#82c96e"></polygon>
+    </marker>
+    <marker id="arrowHeadOrd" markerWidth="10" markerHeight="10" refX="7" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#f0cf7b"></polygon>
+    </marker>
+  </defs>
+  <path id="arrowPath" d="" fill="none" stroke="#ef6b51" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 6"></path>
+</svg>
+
+<div id="fxLayer"></div>
+<div id="cardSpotlight" hidden></div>
+<div id="turnBanner" hidden></div>
+<div id="tooltip" hidden></div>
+<div id="modal" hidden><div id="modalBody"></div></div>
+<div id="logpanel" hidden></div>
+<div id="overlay" hidden></div>
