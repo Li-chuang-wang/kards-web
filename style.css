@@ -957,3 +957,33 @@ button:focus-visible,select:focus-visible{outline:2px solid #ffdc98;outline-offs
  #builder .buildInfo{padding:2px;min-height:22px}
  .workbench section{grid-template-rows:28px minmax(0,1fr);gap:3px}
 }
+
+/* Keep the header and filters outside the card list's scrollport. */
+#modalBody:has(> #ggrid){
+  display:flex;flex-direction:column;overflow:hidden;
+  height:min(88dvh,1050px);max-height:calc(100dvh - 32px);
+  padding:clamp(12px,1.8vw,26px);gap:10px;
+}
+#modalBody>.galleryHead:first-child{
+  display:flex;align-items:center;justify-content:space-between;
+  position:static;padding:0 0 10px;background:none;
+}
+#modalBody .galleryHead h2,#modalBody .gfilters,#galleryTotal{margin:0}
+#modalBody:has(> #ggrid)>:not(#ggrid){flex:none}
+#ggrid{
+  flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;
+  scrollbar-gutter:stable;align-content:start;padding:8px 6px 12px;
+  grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr));
+  scrollbar-color:#958263 #121921;touch-action:pan-y pinch-zoom;
+}
+#ggrid .gcard{content-visibility:auto;height:160px}
+#ggrid .gn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ggrid .gs{white-space:nowrap}
+@media(max-width:760px),(max-height:620px){
+  #modalBody:has(> #ggrid){gap:6px;padding:10px;height:calc(100dvh - 32px)}
+  #modalBody .gfilters{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}
+  #modalBody .gfilters>*{flex-shrink:0;white-space:nowrap}
+  #modalBody .gsearch{min-width:130px;width:150px}
+  #modalBody>.galleryHead:first-child{padding-bottom:5px}
+  #ggrid{gap:7px;grid-template-columns:repeat(auto-fill,minmax(min(125px,100%),1fr))}
+}

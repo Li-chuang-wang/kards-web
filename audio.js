@@ -32,13 +32,10 @@ var voAudio=null,lastVoTime=0;
 var voCache={};
 
 function ensureCtx(){
-  if(ctx){
-    if(ctx.state==='suspended')ctx.resume().catch(function(){});
-    return ctx;
-  }
+  if(ctx)return ctx;
   var AC=window.AudioContext||window.webkitAudioContext;
   if(!AC)return null;
-  ctx=new AC();
+  try{ctx=new AC();}catch(e){return null;}
   masterG=ctx.createGain();
   bgmG=ctx.createGain();
   sfxG=ctx.createGain();
@@ -47,7 +44,12 @@ function ensureCtx(){
   const compressor=ctx.createDynamicsCompressor();
   compressor.threshold.value=-13;compressor.ratio.value=4;
   masterG.connect(compressor);compressor.connect(ctx.destination);
-  applyGains();
+  masterG.gain.value=cfg.muted?0:cfg.master;
+  bgmG.gain.value=cfg.bgm;
+  sfxG.gain.value=cfg.sfx;
+  ctx.onstatechange=function(){
+    if(ctx.state==='running'&&bus)tickBgm();
+  };
 
   // Pre-build reusable 2s white noise buffer
   var len=ctx.sampleRate*2;
@@ -164,7 +166,14 @@ function note(n,t,length,level,attack,pan,soft){
     o.connect(g);o.start(t);o.stop(t+length+.01);
   }
 }
+function unlock(){
+  const c=ensureCtx();
+  if(c&&(c.state==='suspended'||c.state==='interrupted')){
+    c.resume().catch(function(){ /* Retry on the next user gesture. */ });
+  }
+}
 function tickBgm(){
+  if(!bus||ctx.state!=='running')return;
   const battle=bgmMode==='battle',beat=30/(battle?88+14*tension:66);
   const now=ctx.currentTime;
   if(nextBeat<now)nextBeat=now+.01;
@@ -397,7 +406,8 @@ function voAction(action,nation,unitType,priority){
 
 window.KardsAudio={
   cfg:cfg,
-  unlock:function(){ensureCtx();},
+  unlock:unlock,
+  isRunning:function(){return !!ctx&&ctx.state==='running';},
   setMuted:function(m){cfg.muted=!!m;applyGains();saveCfg();},
   toggleMute:function(){cfg.muted=!cfg.muted;applyGains();saveCfg();return cfg.muted;},
   setVolume:function(k,v){cfg[k]=Math.max(0,Math.min(1,Number(v)));applyGains();saveCfg();},

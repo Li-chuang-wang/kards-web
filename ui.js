@@ -1282,9 +1282,9 @@ function showAudioModal(){
 var galState={faction:'',type:'',q:''};
 function showGallery(){
 
-  var html='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>卡牌图鉴</h2><button class="tbtn" id="gClose">关闭</button></div>'+
+  var html='<div class="galleryHead"><h2>卡牌图鉴</h2><button class="tbtn" id="gClose">关闭</button></div>'+
     '<div class="gfilters">'+
-    '<input class="gsearch" id="gSearch" placeholder="搜索卡名/能力/关键词..." value="'+esc(galState.q)+'">'+
+    '<input class="gsearch" id="gSearch" placeholder="搜索卡名/能力/关键词...">'+
     '<button class="tbtn gf'+(galState.faction===''?' active':'')+'" data-f="">全部阵营</button>';
   ['Germany','Soviet Union','Britain','USA','Japan','France','Italy','Poland'].forEach(function(f){
     html+='<button class="tbtn gf'+(galState.faction===f?' active':'')+'" data-f="'+f+'">'+esc(FTZH[f]||f)+'</button>';
@@ -1293,10 +1293,12 @@ function showGallery(){
   [['','全部类型'],['Infantry','步兵'],['Tank','坦克'],['Artillery','火炮'],['Fighter','战斗机'],['Bomber','轰炸机'],['Order','指令'],['Countermeasure','反制']].forEach(function(t){
     html+='<button class="tbtn gt'+(galState.type===t[0]?' active':'')+'" data-t="'+t[0]+'">'+t[1]+'</button>';
   });
-  html+='</div><div id="galleryTotal"></div><div id="ggrid"></div>';
+  html+='</div><div id="galleryTotal"></div><div id="ggrid" tabindex="0" aria-label="卡牌列表"></div>';
   $('modalBody').scrollTop=0;
   $('modalBody').innerHTML=html;
-  $('gClose').onclick=function(){$('modal').hidden=true;};
+  $('gSearch').value=galState.q;
+  $('ggrid').addEventListener('scroll',function(){$('tooltip').hidden=true;},{passive:true});
+  $('gClose').onclick=function(){$('tooltip').hidden=true;$('modal').hidden=true;};
   $('gSearch').oninput=function(e){galState.q=e.target.value.trim().toLowerCase();drawGallery();};
   $('modalBody').querySelectorAll('.gf').forEach(function(b){
     b.onclick=function(){
@@ -1316,7 +1318,9 @@ function showGallery(){
   $('modal').hidden=false;
 }
 function drawGallery(){
-  var g=$('ggrid');if(!g)return;g.innerHTML='';
+  var g=$('ggrid');if(!g)return;
+  $('tooltip').hidden=true;
+  g.scrollTop=0;g.innerHTML='';
   var count=0;
   Object.keys(KARDS_DATA.cards).forEach(function(n){
     var c=KARDS_DATA.cards[n];
@@ -1327,7 +1331,7 @@ function drawGallery(){
       if(hay.indexOf(galState.q)<0)return;
     }
     count++;
-    var d=document.createElement('div');d.className='gcard';d.style.contentVisibility='auto';d.style.containIntrinsicSize='auto 156px';
+    var d=document.createElement('div');d.className='gcard';
     var img=imgURL(n);
     d.innerHTML='<div class="gimg" style="'+(img?'background-image:url(\''+img+'\')':'background:linear-gradient(160deg,#33401f,#191f10)')+'"></div>'+
       '<div class="gn">'+esc(zhN(n))+'</div>'+
@@ -1657,14 +1661,26 @@ function initUI(){
   $('expand').onclick=function(){
     (document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(function(){});
   };
-  function music(){if(!menu.hidden&&AUD){AUD.unlock();AUD.startBgm('menu');}}
-  menu.addEventListener('pointerdown',music);
+  // Try autoplay immediately. A suspended audio context can resume on the
+  // first normal game action, even inside a modal or on a touch display.
+  if(AUD){
+    const startSound=()=>{
+      if(!AUD.isRunning())AUD.unlock();
+      if(!menu.hidden)AUD.startBgm('menu');
+    };
+    for(const event of ['pointerdown','touchend','keydown','click']){
+      document.addEventListener(event,startSound,{capture:true,passive:true});
+    }
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden)startSound();
+    });
+    startSound();
+  }
   menu.addEventListener('click',function(e){
     if(e.target.closest('button:not(.fbtn):not(.dpill)')&&AUD)AUD.sfxSelect();
   },true);
   document.addEventListener('keydown',function(e){
     if(menu.hidden||$('builder').open||$('review').open||!$('modal').hidden||e.target.matches('input,select'))return;
-    music();
     if(e.key==='ArrowRight'||e.key==='ArrowLeft')choose(current+(e.key==='ArrowRight'?1:-1));
   });
   var lastScroll=0;
@@ -1735,7 +1751,7 @@ function initUI(){
   document.addEventListener('keydown',function(e){
     if($('builder').open||$('review').open)return;
     if(e.key!=='Escape'&&e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'))return;
-    if(e.key==='Escape'){G.sel=null;$('modal').hidden=true;if(G.st)renderAll();}
+    if(e.key==='Escape'){G.sel=null;$('tooltip').hidden=true;$('modal').hidden=true;if(G.st)renderAll();}
     else if(e.key==='m'||e.key==='M'){if(AUD){AUD.toggleMute();syncMuteBtn();}}
     else if(e.key==='l'||e.key==='L'){if(G.st){var lp=$('logpanel');lp.hidden=!lp.hidden;if(!lp.hidden)renderLog();}}
     else if((e.key===' '||e.key==='Enter')&&G.st&&!G.st.over&&G.st.active===ME()&&!G.busy&&$('modal').hidden){
