@@ -1,0 +1,14 @@
+.DS_Store
+node_modules/
+_chk_*.js
+*.py
+cards_raw.json
+cards_good.json
+cards_effect.json
+decks.json
+deck_names.txt
+img_index.json
+img_map.json
+pool.tsv
+sp_zh_*.json
+*.log
